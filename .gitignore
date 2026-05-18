@@ -1,0 +1,13 @@
+node_modules/
+dist/
+dist-electron/
+*.tsbuildinfo
+vite.config.js
+vite.config.d.ts
+electron.vite.config.js
+electron.vite.config.d.ts
+!.eslintrc.js
+!.prettierrc.js
+.idea/
+coverage/
+.DS_Store
