@@ -17,12 +17,17 @@ function workspace(overrides: Partial<ProjectWorkspace> = {}): ProjectWorkspace 
     },
     briefs: [],
     scripts: [],
+    scriptVersions: [],
     scenes: [],
+    sceneVersions: [],
     assets: [],
     videoJobs: [],
     exportJobs: [],
     timelines: [],
-    comments: []
+    comments: [],
+    syncConfig: null,
+    collaborators: [],
+    collaborationEvents: []
   };
   return { ...base, ...overrides };
 }
@@ -68,26 +73,68 @@ describe("时间线与审核 UI 状态", () => {
     expect(state.comments.filter((comment) => comment.targetType === "timeline")).toEqual([timelineComment]);
   });
 
+  it("没有云同步配置时不能展示为已同步", () => {
+    const state = workspace();
+
+    expect(state.syncConfig).toBeNull();
+    expect(state.collaborationEvents).toHaveLength(0);
+    expect(state.syncConfig?.lastSyncStatus).not.toBe("ok");
+  });
+
+  it("旧审核评论缺少协作者和定位字段时仍保持兼容", () => {
+    const timelineComment: ReviewComment = {
+      id: "comment-legacy",
+      projectId: "project-1",
+      targetType: "timeline",
+      targetId: "timeline-1",
+      body: "旧评论没有作者和定位信息。",
+      status: "open",
+      createdAt: now,
+      updatedAt: now
+    };
+    const state = workspace({ comments: [timelineComment] });
+
+    expect(state.comments[0].authorMemberId).toBeUndefined();
+    expect(state.comments[0].locatorJson).toBeUndefined();
+    expect(state.comments.filter((comment) => comment.targetType === "timeline")).toHaveLength(1);
+  });
+
   it("素材和导出按钮只能绑定到已声明的 IPC 能力", () => {
     const callableApis: Array<keyof VidCraftApi> = [
       "getAppState",
       "chooseDirectory",
       "createProject",
+      "importProject",
       "getProjectWorkspace",
       "saveProvider",
       "saveModel",
       "testProvider",
       "generateScript",
+      "generateScriptStream",
+      "updateScript",
+      "reviseScript",
+      "restoreScriptVersion",
+      "onScriptStreamEvent",
       "generateStoryboard",
+      "generateStoryboardStream",
+      "updateStoryboardScene",
+      "onStoryboardStreamEvent",
       "importAssets",
       "createVideoJob",
       "pollVideoJob",
       "createExportJob",
-      "getExportJob"
+      "getExportJob",
+      "saveProjectSyncConfig",
+      "addCollaborationMember",
+      "runProjectSync"
     ];
 
     expect(callableApis).toContain("importAssets");
+    expect(callableApis).toContain("importProject");
     expect(callableApis).toContain("createExportJob");
+    expect(callableApis).toContain("saveProjectSyncConfig");
+    expect(callableApis).toContain("addCollaborationMember");
+    expect(callableApis).toContain("runProjectSync");
     expect(callableApis).not.toContain("importAsset" as keyof VidCraftApi);
     expect(callableApis).not.toContain("exportTimeline" as keyof VidCraftApi);
   });

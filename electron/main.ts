@@ -1,19 +1,22 @@
 import { app, BrowserWindow, dialog, ipcMain } from "electron";
 import type { OpenDialogOptions } from "electron";
 import path from "node:path";
+import { randomUUID } from "node:crypto";
 import { fileURLToPath } from "node:url";
 import { IPC_CHANNELS } from "../shared/ipc";
-import type { CreateExportJobInput, CreateVideoJobInput, ImportAssetsInput } from "../shared/types";
+import type { AddCollaborationMemberInput, CreateExportJobInput, CreateVideoJobInput, GenerateScriptInput, GenerateStoryboardInput, ImportAssetsInput, ImportProjectInput, ReviseScriptInput, SaveProjectSyncConfigInput, ScriptStreamEvent, StoryboardStreamEvent, UpdateScriptInput, UpdateStoryboardSceneInput } from "../shared/types";
 import { AIService } from "./ai";
 import { openDatabase } from "./db";
 import { MediaService } from "./media";
 import { Repository } from "./repository";
+import { SyncService } from "./sync";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 let mainWindow: BrowserWindow | null = null;
 let repo: Repository;
 let ai: AIService;
 let media: MediaService;
+let sync: SyncService;
 
 function createWindow() {
   mainWindow = new BrowserWindow({
@@ -41,8 +44,12 @@ app.whenReady().then(() => {
   repo = new Repository(openDatabase());
   ai = new AIService(repo);
   media = new MediaService(repo);
+  sync = new SyncService(repo);
   registerIpc();
   createWindow();
+}).catch((error) => {
+  console.error("VidCraftAI 主进程初始化失败：", error);
+  app.quit();
 });
 
 app.on("window-all-closed", () => {
@@ -111,12 +118,56 @@ function registerIpc() {
   });
 
   ipcMain.handle(IPC_CHANNELS.createProject, (_event, input) => repo.createProject(input));
+  ipcMain.handle(IPC_CHANNELS.importProject, (_event, input: ImportProjectInput) => repo.importProject(input));
   ipcMain.handle(IPC_CHANNELS.getProjectWorkspace, (_event, projectId) => repo.getProjectWorkspace(projectId));
   ipcMain.handle(IPC_CHANNELS.saveProvider, (_event, input) => repo.saveProvider(input));
   ipcMain.handle(IPC_CHANNELS.saveModel, (_event, input) => repo.saveModel(input));
+  ipcMain.handle(IPC_CHANNELS.syncProviderModels, (_event, providerId) => ai.syncProviderModels(providerId));
   ipcMain.handle(IPC_CHANNELS.testProvider, (_event, providerId) => ai.testProvider(providerId));
   ipcMain.handle(IPC_CHANNELS.generateScript, (_event, input) => ai.generateScript(input));
+  ipcMain.handle(IPC_CHANNELS.generateScriptStream, async (event, input: GenerateScriptInput & { requestId?: string }) => {
+    const requestId = input.requestId ?? randomUUID();
+    const send = (payload: ScriptStreamEvent) => event.sender.send(IPC_CHANNELS.scriptStreamEvent, payload);
+    try {
+      const script = await ai.generateScriptStream(input, (delta) => send({ requestId, type: "chunk", delta }));
+      send({ requestId, type: "completed", script });
+      return script;
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      send({ requestId, type: "failed", message });
+      throw error;
+    }
+  });
+  ipcMain.handle(IPC_CHANNELS.updateScript, (_event, input: UpdateScriptInput) => repo.updateScript(input));
+  ipcMain.handle(IPC_CHANNELS.reviseScript, async (event, input: ReviseScriptInput & { requestId?: string }) => {
+    const requestId = input.requestId ?? randomUUID();
+    const send = (payload: ScriptStreamEvent) => event.sender.send(IPC_CHANNELS.scriptStreamEvent, payload);
+    try {
+      const script = await ai.reviseScript(input, input.requestId ? (delta) => send({ requestId, type: "chunk", delta }) : undefined);
+      send({ requestId, type: "completed", script });
+      return script;
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      send({ requestId, type: "failed", message });
+      throw error;
+    }
+  });
+  ipcMain.handle(IPC_CHANNELS.restoreScriptVersion, (_event, scriptId: string, versionId: string) => repo.restoreScriptVersion(scriptId, versionId));
   ipcMain.handle(IPC_CHANNELS.generateStoryboard, (_event, input) => ai.generateStoryboard(input));
+  ipcMain.handle(IPC_CHANNELS.generateStoryboardStream, async (event, input: GenerateStoryboardInput & { requestId?: string }) => {
+    const requestId = input.requestId ?? randomUUID();
+    const send = (payload: StoryboardStreamEvent) => event.sender.send(IPC_CHANNELS.storyboardStreamEvent, payload);
+    try {
+      const scenes = await ai.generateStoryboardStream(input, (delta) => send({ requestId, type: "chunk", delta }));
+      send({ requestId, type: "completed", scenes });
+      return scenes;
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      send({ requestId, type: "failed", message });
+      throw error;
+    }
+  });
+  ipcMain.handle(IPC_CHANNELS.updateStoryboardScene, (_event, input: UpdateStoryboardSceneInput) => repo.updateStoryboardScene(input));
   ipcMain.handle(IPC_CHANNELS.importAssets, (_event, input: ImportAssetsInput) => media.importAssets(input));
   ipcMain.handle(IPC_CHANNELS.createVideoJob, async (_event, input: CreateVideoJobInput) => {
     const scene = repo.getScene(input.sceneId);
@@ -138,4 +189,7 @@ function registerIpc() {
   ipcMain.handle(IPC_CHANNELS.pollVideoJob, (_event, jobId) => ai.pollVideoJob(repo.getVideoJob(jobId)));
   ipcMain.handle(IPC_CHANNELS.createExportJob, (_event, input: CreateExportJobInput) => media.createExportJob(input));
   ipcMain.handle(IPC_CHANNELS.getExportJob, (_event, jobId) => repo.getExportJob(jobId));
+  ipcMain.handle(IPC_CHANNELS.saveProjectSyncConfig, (_event, input: SaveProjectSyncConfigInput) => repo.saveProjectSyncConfig(input));
+  ipcMain.handle(IPC_CHANNELS.addCollaborationMember, (_event, input: AddCollaborationMemberInput) => repo.addCollaborationMember(input));
+  ipcMain.handle(IPC_CHANNELS.runProjectSync, (_event, projectId) => sync.runProjectSync(projectId));
 }

@@ -6,11 +6,13 @@
   "type": "module",
   "main": "dist-electron/main/main.js",
   "scripts": {
-    "dev": "electron-vite dev",
-    "build": "tsc --noEmit && electron-vite build",
+    "dev": "npm run rebuild:electron && electron-vite dev",
+    "build": "tsc --noEmit && npm run rebuild:electron && electron-vite build",
     "typecheck": "tsc --noEmit",
-    "test": "vitest run",
-    "electron:build": "electron-vite build"
+    "test": "npm run rebuild:node && vitest run",
+    "electron:build": "npm run rebuild:electron && electron-vite build",
+    "rebuild:node": "npm rebuild better-sqlite3",
+    "rebuild:electron": "electron-rebuild -f -w better-sqlite3"
   },
   "dependencies": {
     "@vitejs/plugin-react": "^5.0.4",

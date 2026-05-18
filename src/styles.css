@@ -390,6 +390,21 @@ button:disabled {
   border-color: #c7e247;
 }
 
+.templateRow {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.templateRow button {
+  border: 1px solid #d5dae3;
+  border-radius: 8px;
+  background: #fff;
+  min-height: 34px;
+  padding: 0 12px;
+  color: #1d2735;
+}
+
 .table {
   display: grid;
   border: 1px solid #e4e7ec;
@@ -424,7 +439,7 @@ button:disabled {
   gap: 7px;
 }
 
-.providerMetaBox, .providerCard {
+.providerMetaBox, .providerCard, .syncModelItem {
   border: 1px solid #e4e7ec;
   border-radius: 8px;
   background: #fbfcfe;
@@ -432,6 +447,38 @@ button:disabled {
   display: grid;
   gap: 10px;
   margin-bottom: 14px;
+}
+
+.syncModelList {
+  display: grid;
+  gap: 10px;
+}
+
+.syncModelItem {
+  display: grid;
+  gap: 8px;
+  margin-bottom: 0;
+}
+
+.syncModelItem div {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  align-items: baseline;
+}
+
+.syncModelItem span, .syncModelItem p {
+  color: #697386;
+  font-size: 12px;
+}
+
+.syncModelItem button {
+  justify-self: start;
+  border: 1px solid #d5dae3;
+  background: #fff;
+  border-radius: 8px;
+  min-height: 34px;
+  padding: 0 10px;
 }
 
 .providerMetaBox p, .providerCard p {
@@ -514,6 +561,175 @@ button:disabled {
   margin-bottom: 12px;
 }
 
+.documentHeader, .documentToolbar {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.documentHeader span, .documentToolbar span {
+  color: #697386;
+  font-size: 12px;
+}
+
+.scriptWorkspace {
+  display: grid;
+  gap: 14px;
+}
+
+.scriptTabs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.scriptTabs button {
+  border: 1px solid #d5dae3;
+  border-radius: 8px;
+  background: #fff;
+  min-height: 34px;
+  padding: 0 10px;
+  color: #1d2735;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.scriptTabs button.selected {
+  border-color: #111318;
+  background: #111318;
+  color: #fff;
+}
+
+.editorStack {
+  margin-top: 14px;
+}
+
+.scriptEditor {
+  min-height: 420px;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  line-height: 1.6;
+}
+
+.streamBox {
+  border: 1px solid #d5dae3;
+  border-radius: 8px;
+  background: #fbfcfe;
+  margin-top: 14px;
+  padding: 14px;
+}
+
+.streamBox > div:first-child {
+  display: flex;
+  justify-content: space-between;
+  gap: 10px;
+  margin-bottom: 10px;
+  color: #697386;
+  font-size: 12px;
+}
+
+.streamBox strong {
+  color: #232936;
+}
+
+.markdownReader {
+  color: #293241;
+  line-height: 1.7;
+  font-size: 14px;
+}
+
+.markdownReader h1, .markdownReader h2, .markdownReader h3 {
+  margin: 16px 0 8px;
+  color: #111318;
+  letter-spacing: 0;
+}
+
+.markdownReader h1 {
+  font-size: 22px;
+}
+
+.markdownReader h2 {
+  font-size: 18px;
+}
+
+.markdownReader h3 {
+  font-size: 15px;
+}
+
+.markdownReader p {
+  margin: 8px 0;
+}
+
+.markdownReader ul {
+  margin: 8px 0;
+  padding-left: 20px;
+}
+
+.markdownReader blockquote {
+  margin: 10px 0;
+  padding: 8px 12px;
+  border-left: 3px solid #111318;
+  background: #f6f7f9;
+  color: #475061;
+}
+
+.scriptTools {
+  display: grid;
+  grid-template-columns: 1fr 0.9fr;
+  gap: 14px;
+}
+
+.scriptTools section {
+  border: 1px solid #e4e7ec;
+  border-radius: 8px;
+  padding: 14px;
+}
+
+.scriptTools h3 {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 0;
+}
+
+.versionList {
+  display: grid;
+  gap: 8px;
+}
+
+.versionItem {
+  border: 1px solid #edf0f4;
+  border-radius: 8px;
+  padding: 10px;
+}
+
+.versionItem div {
+  display: flex;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.versionItem span, .versionItem p {
+  color: #697386;
+  font-size: 12px;
+}
+
+.versionItem p {
+  margin: 6px 0 10px;
+}
+
+.versionItem button {
+  border: 1px solid #d5dae3;
+  border-radius: 8px;
+  min-height: 30px;
+  padding: 0 8px;
+  background: #fff;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
 pre {
   white-space: pre-wrap;
   word-break: break-word;
@@ -539,6 +755,26 @@ pre {
   gap: 16px;
 }
 
+.scene.videoSubmitting {
+  position: relative;
+  overflow: hidden;
+  border-color: #111318;
+}
+
+.scene.videoSubmitting::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(90deg, transparent, rgba(231, 255, 103, 0.28), transparent);
+  transform: translateX(-100%);
+  animation: shimmer 1.35s ease-in-out infinite;
+  pointer-events: none;
+}
+
+.sceneEditor {
+  grid-column: 1 / -1;
+}
+
 .scene span {
   width: 30px;
   height: 30px;
@@ -548,6 +784,10 @@ pre {
   display: grid;
   place-items: center;
   margin-bottom: 10px;
+}
+
+@keyframes shimmer {
+  to { transform: translateX(100%); }
 }
 
 dl {
@@ -659,12 +899,12 @@ dd {
   border-color: #7a65d8;
 }
 
-.assetList, .timelineList, .commentList, .exportList {
+.assetList, .timelineList, .commentList, .exportList, .memberList, .eventList {
   display: grid;
   gap: 10px;
 }
 
-.assetItem, .timelineCard, .commentItem, .exportItem {
+.assetItem, .timelineCard, .commentItem, .exportItem, .memberItem, .eventItem {
   border: 1px solid #e4e7ec;
   border-radius: 8px;
   padding: 14px;
@@ -672,22 +912,75 @@ dd {
   gap: 8px;
 }
 
-.assetItem div, .commentItem div, .exportItem div {
+.assetItem div, .commentItem div, .exportItem div, .memberItem div, .eventItem div {
   display: flex;
   justify-content: space-between;
   gap: 12px;
   align-items: baseline;
 }
 
-.assetItem span, .commentItem span, .exportItem span {
+.assetItem span, .commentItem span, .exportItem span, .memberItem span, .eventItem span {
   color: #697386;
   font-size: 12px;
 }
 
-.assetItem p, .commentItem p, .exportItem p {
+.assetItem p, .commentItem p, .exportItem p, .memberItem p, .eventItem p {
   color: #475061;
   font-size: 13px;
   line-height: 1.5;
+  word-break: break-word;
+}
+
+.checkboxLabel {
+  display: flex;
+  align-items: center;
+  flex-direction: row;
+  gap: 8px;
+  color: #1d2735;
+  font-size: 13px;
+}
+
+.checkboxLabel input {
+  width: auto;
+}
+
+.syncStatus {
+  border: 1px solid #d7dce3;
+  border-radius: 8px;
+  padding: 14px;
+  display: grid;
+  gap: 6px;
+  background: #f6f8fb;
+}
+
+.syncStatus strong, .syncStatus span {
+  display: block;
+}
+
+.syncStatus span {
+  color: #475061;
+  font-size: 13px;
+}
+
+.syncStatus.ok {
+  border-color: #9fd0aa;
+  background: #f3fbf4;
+}
+
+.syncStatus.failed {
+  border-color: #e0aaa5;
+  background: #fff7f6;
+}
+
+.syncStatus.idle {
+  border-color: #e3b341;
+  background: #fffaf0;
+}
+
+.eventItem code {
+  color: #475061;
+  font-size: 12px;
+  white-space: pre-wrap;
   word-break: break-word;
 }
 

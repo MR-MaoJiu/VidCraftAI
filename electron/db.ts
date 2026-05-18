@@ -53,6 +53,24 @@ function migrate(db: Sqlite) {
       updatedAt TEXT NOT NULL
     );
 
+    CREATE TABLE IF NOT EXISTS script_versions (
+      id TEXT PRIMARY KEY,
+      scriptId TEXT NOT NULL REFERENCES scripts(id) ON DELETE CASCADE,
+      projectId TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+      versionNumber INTEGER NOT NULL,
+      title TEXT NOT NULL,
+      body TEXT NOT NULL,
+      source TEXT NOT NULL,
+      changeSummary TEXT,
+      aiProviderId TEXT,
+      aiModelId TEXT,
+      createdAt TEXT NOT NULL,
+      UNIQUE(scriptId, versionNumber)
+    );
+
+    CREATE INDEX IF NOT EXISTS idx_script_versions_project
+      ON script_versions(projectId, scriptId, versionNumber);
+
     CREATE TABLE IF NOT EXISTS storyboard_scenes (
       id TEXT PRIMARY KEY,
       projectId TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
@@ -69,6 +87,28 @@ function migrate(db: Sqlite) {
       createdAt TEXT NOT NULL,
       updatedAt TEXT NOT NULL
     );
+
+    CREATE TABLE IF NOT EXISTS storyboard_scene_versions (
+      id TEXT PRIMARY KEY,
+      sceneId TEXT NOT NULL REFERENCES storyboard_scenes(id) ON DELETE CASCADE,
+      projectId TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+      scriptId TEXT REFERENCES scripts(id) ON DELETE SET NULL,
+      versionNumber INTEGER NOT NULL,
+      title TEXT NOT NULL,
+      description TEXT NOT NULL,
+      shotType TEXT NOT NULL,
+      cameraMove TEXT NOT NULL,
+      durationSeconds INTEGER NOT NULL,
+      videoPrompt TEXT NOT NULL,
+      audioPrompt TEXT NOT NULL,
+      source TEXT NOT NULL,
+      changeSummary TEXT,
+      createdAt TEXT NOT NULL,
+      UNIQUE(sceneId, versionNumber)
+    );
+
+    CREATE INDEX IF NOT EXISTS idx_storyboard_scene_versions_project
+      ON storyboard_scene_versions(projectId, sceneId, versionNumber);
 
     CREATE TABLE IF NOT EXISTS assets (
       id TEXT PRIMARY KEY,
@@ -146,8 +186,51 @@ function migrate(db: Sqlite) {
       targetId TEXT NOT NULL,
       body TEXT NOT NULL,
       status TEXT NOT NULL,
+      authorMemberId TEXT,
+      locatorJson TEXT,
+      resolvedByMemberId TEXT,
+      resolvedAt TEXT,
       createdAt TEXT NOT NULL,
       updatedAt TEXT NOT NULL
+    );
+
+    CREATE TABLE IF NOT EXISTS project_sync_configs (
+      id TEXT PRIMARY KEY,
+      projectId TEXT NOT NULL UNIQUE REFERENCES projects(id) ON DELETE CASCADE,
+      endpointUrl TEXT,
+      authTokenEncrypted TEXT,
+      enabled INTEGER NOT NULL,
+      lastSyncStatus TEXT NOT NULL,
+      lastSyncMessage TEXT,
+      lastSyncAt TEXT,
+      createdAt TEXT NOT NULL,
+      updatedAt TEXT NOT NULL
+    );
+
+    CREATE TABLE IF NOT EXISTS collaboration_members (
+      id TEXT PRIMARY KEY,
+      projectId TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+      displayName TEXT NOT NULL,
+      email TEXT NOT NULL,
+      role TEXT NOT NULL,
+      status TEXT NOT NULL,
+      createdAt TEXT NOT NULL,
+      updatedAt TEXT NOT NULL,
+      UNIQUE(projectId, email)
+    );
+
+    CREATE TABLE IF NOT EXISTS collaboration_events (
+      id TEXT PRIMARY KEY,
+      projectId TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+      actorMemberId TEXT REFERENCES collaboration_members(id) ON DELETE SET NULL,
+      targetType TEXT NOT NULL,
+      targetId TEXT NOT NULL,
+      action TEXT NOT NULL,
+      summary TEXT NOT NULL,
+      locatorJson TEXT,
+      statusTransitionJson TEXT,
+      metadataJson TEXT NOT NULL,
+      createdAt TEXT NOT NULL
     );
   `);
 }

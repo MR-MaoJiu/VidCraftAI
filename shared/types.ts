@@ -33,6 +33,42 @@ export interface ProviderKindMetadata {
 
 export type JobStatus = "queued" | "running" | "succeeded" | "failed" | "cancelled";
 
+export type SyncStatus = "disabled" | "idle" | "syncing" | "ok" | "failed";
+
+export type CollaborationRole = "owner" | "editor" | "reviewer" | "viewer";
+
+export type CollaborationMemberStatus = "active" | "invited" | "disabled";
+
+export type CollaborationEventTarget =
+  | "project"
+  | "brief"
+  | "script"
+  | "storyboard"
+  | "timeline"
+  | "asset"
+  | "videoJob"
+  | "exportJob"
+  | "reviewComment";
+
+export type CollaborationEventAction =
+  | "projectCreated"
+  | "projectImported"
+  | "syncConfigured"
+  | "syncCompleted"
+  | "syncFailed"
+  | "memberAdded"
+  | "memberUpdated"
+  | "scriptGenerated"
+  | "scriptUpdated"
+  | "scriptRestored"
+  | "storyboardGenerated"
+  | "storyboardSceneUpdated"
+  | "assetImported"
+  | "exportCreated"
+  | "reviewCommentCreated"
+  | "reviewCommentLocated"
+  | "reviewCommentResolved";
+
 export interface Project {
   id: string;
   name: string;
@@ -69,6 +105,22 @@ export interface ScriptDocument {
   updatedAt: string;
 }
 
+export type ScriptVersionSource = "generated" | "manual" | "ai_revision" | "restore";
+
+export interface ScriptVersion {
+  id: string;
+  scriptId: string;
+  projectId: string;
+  versionNumber: number;
+  title: string;
+  body: string;
+  source: ScriptVersionSource;
+  changeSummary: string | null;
+  aiProviderId: string | null;
+  aiModelId: string | null;
+  createdAt: string;
+}
+
 export interface StoryboardScene {
   id: string;
   projectId: string;
@@ -84,6 +136,24 @@ export interface StoryboardScene {
   assetId: string | null;
   createdAt: string;
   updatedAt: string;
+}
+
+export interface StoryboardSceneVersion {
+  id: string;
+  sceneId: string;
+  projectId: string;
+  scriptId: string | null;
+  versionNumber: number;
+  title: string;
+  description: string;
+  shotType: string;
+  cameraMove: string;
+  durationSeconds: number;
+  videoPrompt: string;
+  audioPrompt: string;
+  source: "generated" | "manual";
+  changeSummary: string | null;
+  createdAt: string;
 }
 
 export interface Asset {
@@ -178,8 +248,49 @@ export interface ReviewComment {
   targetId: string;
   body: string;
   status: "open" | "resolved";
+  authorMemberId?: string | null;
+  locatorJson?: string | null;
+  resolvedByMemberId?: string | null;
+  resolvedAt?: string | null;
   createdAt: string;
   updatedAt: string;
+}
+
+export interface ProjectSyncConfig {
+  id: string;
+  projectId: string;
+  endpointUrl: string | null;
+  enabled: number;
+  lastSyncStatus: SyncStatus;
+  lastSyncMessage: string | null;
+  lastSyncAt: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface CollaborationMember {
+  id: string;
+  projectId: string;
+  displayName: string;
+  email: string;
+  role: CollaborationRole;
+  status: CollaborationMemberStatus;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface CollaborationEvent {
+  id: string;
+  projectId: string;
+  actorMemberId: string | null;
+  targetType: CollaborationEventTarget;
+  targetId: string;
+  action: CollaborationEventAction;
+  summary: string;
+  locatorJson: string | null;
+  statusTransitionJson: string | null;
+  metadataJson: string;
+  createdAt: string;
 }
 
 export interface CreateProjectInput {
@@ -188,6 +299,14 @@ export interface CreateProjectInput {
   aspectRatio: string;
   frameRate: number;
   targetPlatform: string;
+}
+
+export interface ImportProjectInput {
+  rootPath: string;
+  name?: string;
+  aspectRatio?: string;
+  frameRate?: number;
+  targetPlatform?: string;
 }
 
 export interface ChooseDirectoryResult {
@@ -231,6 +350,22 @@ export interface SaveModelInput {
   enabled: boolean;
 }
 
+export interface DiscoveredModelInput {
+  modelId: string;
+  capability: AICapability;
+  defaultParams?: Record<string, unknown>;
+  maxDurationSeconds?: number | null;
+  maxResolution?: string | null;
+  priceMetadata?: Record<string, unknown>;
+  enabled?: boolean;
+}
+
+export interface SyncProviderModelsResult {
+  providerId: string;
+  models: AIModelConfig[];
+  syncedAt: string;
+}
+
 export interface ProviderHealthResult {
   status: "ok" | "failed";
   message: string;
@@ -244,12 +379,48 @@ export interface GenerateScriptInput {
   brief: Omit<ProductionBrief, "id" | "createdAt" | "updatedAt" | "resultJson">;
 }
 
+export interface UpdateScriptInput {
+  scriptId: string;
+  title: string;
+  body: string;
+  changeSummary?: string;
+}
+
+export interface ReviseScriptInput {
+  scriptId: string;
+  providerId: string;
+  modelConfigId: string;
+  instruction: string;
+}
+
+export type ScriptStreamEvent =
+  | { requestId: string; type: "chunk"; delta: string }
+  | { requestId: string; type: "completed"; script: ScriptDocument }
+  | { requestId: string; type: "failed"; message: string };
+
 export interface GenerateStoryboardInput {
   projectId: string;
   providerId: string;
   modelConfigId: string;
   scriptId: string;
 }
+
+export interface UpdateStoryboardSceneInput {
+  sceneId: string;
+  title: string;
+  description: string;
+  shotType: string;
+  cameraMove: string;
+  durationSeconds: number;
+  videoPrompt: string;
+  audioPrompt: string;
+  changeSummary?: string;
+}
+
+export type StoryboardStreamEvent =
+  | { requestId: string; type: "chunk"; delta: string }
+  | { requestId: string; type: "completed"; scenes: StoryboardScene[] }
+  | { requestId: string; type: "failed"; message: string };
 
 export interface CreateVideoJobInput {
   projectId: string;
@@ -272,6 +443,20 @@ export interface CreateExportJobInput {
   format?: string;
 }
 
+export interface SaveProjectSyncConfigInput {
+  projectId: string;
+  endpointUrl: string;
+  authToken?: string;
+  enabled: boolean;
+}
+
+export interface AddCollaborationMemberInput {
+  projectId: string;
+  displayName: string;
+  email: string;
+  role: CollaborationRole;
+}
+
 export interface AppState {
   projects: Project[];
   providers: AIProviderConfig[];
@@ -282,12 +467,17 @@ export interface ProjectWorkspace {
   project: Project;
   briefs: ProductionBrief[];
   scripts: ScriptDocument[];
+  scriptVersions: ScriptVersion[];
   scenes: StoryboardScene[];
+  sceneVersions: StoryboardSceneVersion[];
   assets: Asset[];
   videoJobs: VideoGenerationJob[];
   exportJobs: ExportJob[];
   timelines: Timeline[];
   comments: ReviewComment[];
+  syncConfig: ProjectSyncConfig | null;
+  collaborators: CollaborationMember[];
+  collaborationEvents: CollaborationEvent[];
 }
 
 export interface VidCraftApi {
@@ -296,15 +486,28 @@ export interface VidCraftApi {
   chooseFiles(): Promise<ChooseFilesResult>;
   chooseSaveFile(defaultPath?: string): Promise<ChooseSaveFileResult>;
   createProject(input: CreateProjectInput): Promise<Project>;
+  importProject(input: ImportProjectInput): Promise<Project>;
   getProjectWorkspace(projectId: string): Promise<ProjectWorkspace>;
   saveProvider(input: SaveProviderInput): Promise<AIProviderConfig>;
   saveModel(input: SaveModelInput): Promise<AIModelConfig>;
+  syncProviderModels(providerId: string): Promise<SyncProviderModelsResult>;
   testProvider(providerId: string): Promise<ProviderHealthResult>;
   generateScript(input: GenerateScriptInput): Promise<ScriptDocument>;
+  generateScriptStream(input: GenerateScriptInput & { requestId: string }): Promise<ScriptDocument>;
+  updateScript(input: UpdateScriptInput): Promise<ScriptDocument>;
+  reviseScript(input: ReviseScriptInput & { requestId?: string }): Promise<ScriptDocument>;
+  restoreScriptVersion(scriptId: string, versionId: string): Promise<ScriptDocument>;
+  onScriptStreamEvent(listener: (event: ScriptStreamEvent) => void): () => void;
   generateStoryboard(input: GenerateStoryboardInput): Promise<StoryboardScene[]>;
+  generateStoryboardStream(input: GenerateStoryboardInput & { requestId: string }): Promise<StoryboardScene[]>;
+  updateStoryboardScene(input: UpdateStoryboardSceneInput): Promise<StoryboardScene>;
+  onStoryboardStreamEvent(listener: (event: StoryboardStreamEvent) => void): () => void;
   importAssets(input: ImportAssetsInput): Promise<Asset[]>;
   createVideoJob(input: CreateVideoJobInput): Promise<VideoGenerationJob>;
   pollVideoJob(jobId: string): Promise<VideoGenerationJob>;
   createExportJob(input: CreateExportJobInput): Promise<ExportJob>;
   getExportJob(jobId: string): Promise<ExportJob>;
+  saveProjectSyncConfig(input: SaveProjectSyncConfigInput): Promise<ProjectSyncConfig>;
+  addCollaborationMember(input: AddCollaborationMemberInput): Promise<CollaborationMember>;
+  runProjectSync(projectId: string): Promise<ProjectSyncConfig>;
 }
