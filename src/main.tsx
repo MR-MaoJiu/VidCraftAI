@@ -2,9 +2,9 @@ import React, { useEffect, useMemo, useState } from "react";
 import { createRoot } from "react-dom/client";
 import {
   Archive,
+  BookOpen,
   Boxes,
   Clapperboard,
-  Compass,
   Download,
   FileText,
   Film,
@@ -14,7 +14,6 @@ import {
   Loader2,
   Play,
   Settings,
-  ShieldCheck,
   Sparkles,
   Upload,
   Video
@@ -101,6 +100,7 @@ function App() {
         <nav>
           {[
             ["overview", "项目总览", Boxes],
+            ["guide", "使用说明", BookOpen],
             ["script", "策划脚本", FileText],
             ["storyboard", "分镜视频", Video],
             ["timeline", "时间线", Film],
@@ -135,6 +135,7 @@ function App() {
         {loading ? <Loading /> : (
           <>
             {activeView === "overview" && <Overview state={state} workspace={workspace} onCreated={async (project) => { await refresh(); setActiveProjectId(project.id); }} />}
+            {activeView === "guide" && <AppGuide />}
             {activeView === "settings" && <SettingsView providers={state.providers} models={state.models} onChanged={refresh} />}
             {activeView === "script" && <ScriptView workspace={workspace} providers={state.providers} textModels={textModels} onChanged={() => activeProjectId && api().getProjectWorkspace(activeProjectId).then(setWorkspace)} />}
             {activeView === "storyboard" && <StoryboardView workspace={workspace} providers={state.providers} textModels={textModels} videoModels={videoModels} onChanged={() => activeProjectId && api().getProjectWorkspace(activeProjectId).then(setWorkspace)} />}
@@ -148,6 +149,42 @@ function App() {
 
 function Loading() {
   return <div className="center"><Loader2 className="spin" /> 正在读取本地数据库...</div>;
+}
+
+function AppGuide() {
+  return (
+    <div className="gridTwo">
+      <section className="panel wide introPanel">
+        <div className="introHeader">
+          <div>
+            <h2><BookOpen size={20} /> 应用使用说明</h2>
+            <p className="muted">VidCraftAI 是面向本地项目资产管理、AI 生成编排和视频导出任务的桌面制片工作台。建议先完成应用级配置，再进入单个视频项目开展创作。</p>
+          </div>
+        </div>
+        <div className="workflowGuide" aria-label="应用工作流">
+          <GuideStep index="1" title="创建项目" body="在项目总览中选择父级目录，填写项目名称、画幅、帧率和目标平台，应用会建立项目工作区。" />
+          <GuideStep index="2" title="配置 AI 厂商" body="在 AI 设置中选择厂商，检查官网、控制台、价格入口和 Base URL，填写 API Key 后执行连通性测试。" />
+          <GuideStep index="3" title="添加模型" body="为脚本、分镜、视频、语音或转写等能力分别配置模型 ID，并按实际能力启用。" />
+          <GuideStep index="4" title="生成策划脚本" body="进入策划脚本页，选择 text 模型，填写主题、受众、平台、风格和约束后生成内容。" />
+          <GuideStep index="5" title="生成分镜视频" body="进入分镜视频页，先拆解分镜，再为单个分镜选择 video 模型创建视频生成任务。" />
+          <GuideStep index="6" title="整理素材与导出" body="在时间线页导入素材、查看任务和审核状态，选择输出路径后创建导出任务。" />
+        </div>
+      </section>
+      <section className="panel">
+        <h2>推荐配置顺序</h2>
+        <ol className="guideList">
+          <li>先保存至少一个 AI 厂商，并完成连通性测试。</li>
+          <li>再分别添加 text 和 video 能力模型。</li>
+          <li>创建视频项目后，从策划脚本页开始工作。</li>
+          <li>视频任务完成后进入时间线页管理素材和导出。</li>
+        </ol>
+      </section>
+      <section className="panel">
+        <h2>费用与账号</h2>
+        <p className="muted">应用会保存厂商入口和费用说明，具体价格、余额、账单和额度以对应厂商控制台为准。建议在创建视频任务前先确认账号额度和模型计费规则。</p>
+      </section>
+    </div>
+  );
 }
 
 function Overview({ state, workspace, onCreated }: { state: AppState; workspace: ProjectWorkspace | null; onCreated(project: Project): void }) {
@@ -170,23 +207,6 @@ function Overview({ state, workspace, onCreated }: { state: AppState; workspace:
   };
   return (
     <div className="gridTwo">
-      <section className="panel wide introPanel">
-        <div className="introHeader">
-          <div>
-            <h2><Compass size={20} /> 项目介绍与使用说明</h2>
-            <p className="muted">VidCraftAI 是面向本地项目资产管理、AI 生成编排和视频导出任务的桌面制片工作台。界面只展示真实落库的项目、素材、模型和任务，不用示例截图或假项目数据填充状态。</p>
-          </div>
-          <div className="principleBadge"><ShieldCheck size={16} /> 无 mock 原则</div>
-        </div>
-        <div className="workflowGuide" aria-label="完整工作流">
-          <GuideStep index="1" title="创建项目" body="选择本地父级目录后创建工作区，应用会建立 assets、exports、logs 等项目子目录。" />
-          <GuideStep index="2" title="配置 AI" body="在 AI 设置中保存厂商、Base URL、API Key 和模型能力，再执行连通性测试。" />
-          <GuideStep index="3" title="策划脚本" body="选择 text 模型，填写主题、受众、平台、风格和约束，生成内容会写入本地数据库。" />
-          <GuideStep index="4" title="生成分镜视频" body="用 text 模型拆解分镜，再为每个分镜选择 video 模型创建视频生成任务。" />
-          <GuideStep index="5" title="导入素材" body="在时间线页导入本地素材；素材列表只显示真实文件路径、类型、来源和许可记录。" />
-          <GuideStep index="6" title="导出任务" body="存在已保存时间线时，选择输出路径创建 MP4 导出任务，并查看 FFmpeg 检测结果或失败日志。" />
-        </div>
-      </section>
       <section className="panel">
         <h2>新建项目</h2>
         <p className="muted">项目会创建在你指定的本地目录，并建立 assets、exports、logs 子目录。</p>

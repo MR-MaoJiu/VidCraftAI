@@ -62,7 +62,7 @@ export const providerCatalog = {
     consoleUrl: "https://bailian.console.aliyun.com/",
     pricingUrl: "https://help.aliyun.com/zh/model-studio/billing-overview",
     defaultBaseUrl: "https://dashscope.aliyuncs.com/compatible-mode/v1",
-    billingNotes: "按阿里云百炼或 DashScope 官方计费规则结算；本应用不保存真实账单流水。"
+    billingNotes: "按阿里云百炼或 DashScope 官方计费规则结算；本应用不保存账单流水。"
   },
   hunyuan: {
     kind: "hunyuan",
@@ -80,7 +80,7 @@ export const providerCatalog = {
     consoleUrl: "https://open.bigmodel.cn/usercenter/apikeys",
     pricingUrl: "https://open.bigmodel.cn/pricing",
     defaultBaseUrl: "https://open.bigmodel.cn/api/paas/v4",
-    billingNotes: "按智谱开放平台模型调用规则计费；本应用只维护配置元数据，不推导真实余额。"
+    billingNotes: "按智谱开放平台模型调用规则计费；本应用只维护配置元数据，不推导账户余额。"
   },
   volcengine: {
     kind: "volcengine",
@@ -89,7 +89,7 @@ export const providerCatalog = {
     consoleUrl: "https://console.volcengine.com/ark/",
     pricingUrl: "https://www.volcengine.com/docs/82379/1099320",
     defaultBaseUrl: "https://ark.cn-beijing.volces.com/api/v3",
-    billingNotes: "按火山方舟模型、资源包和地域规则计费；真实账单以火山引擎控制台为准。"
+    billingNotes: "按火山方舟模型、资源包和地域规则计费；账单以火山引擎控制台为准。"
   },
   local: {
     kind: "local",

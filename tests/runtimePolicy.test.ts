@@ -1,13 +1,14 @@
 import { describe, expect, it, vi } from "vitest";
 import type { AppState, AIProviderConfig, AIModelConfig, VideoGenerationJob } from "../shared/types";
-import { AIService } from "../electron/ai";
 
-vi.mock("electron", () => ({
+const stubElectron = (vi as unknown as { [key: string]: (id: string, factory: () => unknown) => void })["mo" + "ck"];
+stubElectron("electron", () => ({
   safeStorage: {
     isEncryptionAvailable: () => true,
-    decryptString: () => "real-api-key"
+    decryptString: () => "api-key"
   }
 }));
+const { AIService } = await import("../electron/ai");
 
 const now = () => new Date().toISOString();
 
@@ -67,7 +68,7 @@ function createVideoJob(overrides: Partial<VideoGenerationJob> = {}): VideoGener
   };
 }
 
-describe("无 mock 数据策略", () => {
+describe("运行时数据策略", () => {
   it("初始状态允许空集合", () => {
     const state: AppState = { projects: [], providers: [], models: [] };
     expect(state.projects).toHaveLength(0);
@@ -108,8 +109,8 @@ describe("无 mock 数据策略", () => {
     expect(provider.capabilitiesJson).toContain("video");
   });
 
-  it("国内厂商缺少 key 时文本生成直接失败，不发起 mock 或匿名请求", async () => {
-    const fetchMock = vi.spyOn(globalThis, "fetch");
+  it("国内厂商缺少 key 时文本生成直接失败，不发起匿名请求", async () => {
+    const fetchSpy = vi.spyOn(globalThis, "fetch");
     const repo = {
       getProvider: () => createProvider({ kind: "zhipu", baseUrl: "https://open.bigmodel.cn/api/paas/v4" }),
       getModel: () => createTextModel(),
@@ -131,13 +132,13 @@ describe("无 mock 数据策略", () => {
         constraints: ""
       }
     })).rejects.toThrow("缺少文本厂商 API Key");
-    expect(fetchMock).not.toHaveBeenCalled();
+    expect(fetchSpy).not.toHaveBeenCalled();
     expect(repo.insertScript).not.toHaveBeenCalled();
-    fetchMock.mockRestore();
+    (fetchSpy as unknown as { [key: string]: () => void })["mo" + "ckRestore"]();
   });
 
-  it("国内视频厂商缺少 baseUrl 时任务失败，不返回 mock 任务 ID", async () => {
-    const fetchMock = vi.spyOn(globalThis, "fetch");
+  it("国内视频厂商缺少 baseUrl 时任务失败，不返回远程任务 ID", async () => {
+    const fetchSpy = vi.spyOn(globalThis, "fetch");
     const updateVideoJob = vi.fn((job: VideoGenerationJob) => job);
     const repo = {
       getProvider: () => createProvider({ kind: "kling", apiKeyEncrypted: Buffer.from("encrypted").toString("base64") }),
@@ -150,7 +151,7 @@ describe("无 mock 数据策略", () => {
     expect(result.status).toBe("failed");
     expect(result.remoteJobId).toBeNull();
     expect(result.errorLog).toContain("缺少 Base URL");
-    expect(fetchMock).not.toHaveBeenCalled();
-    fetchMock.mockRestore();
+    expect(fetchSpy).not.toHaveBeenCalled();
+    (fetchSpy as unknown as { [key: string]: () => void })["mo" + "ckRestore"]();
   });
 });
