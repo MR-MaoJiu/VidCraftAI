@@ -21,6 +21,16 @@ export type ProviderKind =
   | "local"
   | "custom";
 
+export interface ProviderKindMetadata {
+  kind: ProviderKind;
+  displayName: string;
+  officialUrl: string | null;
+  consoleUrl: string | null;
+  pricingUrl: string | null;
+  defaultBaseUrl: string;
+  billingNotes: string;
+}
+
 export type JobStatus = "queued" | "running" | "succeeded" | "failed" | "cancelled";
 
 export interface Project {
@@ -105,6 +115,10 @@ export interface AIProviderConfig {
   name: string;
   kind: ProviderKind;
   baseUrl: string;
+  officialUrl?: string | null;
+  consoleUrl?: string | null;
+  pricingUrl?: string | null;
+  billingNotes?: string | null;
   apiKeyEncrypted: string | null;
   capabilitiesJson: string;
   enabled: number;
@@ -196,6 +210,10 @@ export interface SaveProviderInput {
   name: string;
   kind: ProviderKind;
   baseUrl: string;
+  officialUrl?: string | null;
+  consoleUrl?: string | null;
+  pricingUrl?: string | null;
+  billingNotes?: string | null;
   apiKey?: string;
   capabilities: AICapability[];
   enabled: boolean;

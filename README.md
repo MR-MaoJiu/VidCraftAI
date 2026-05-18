@@ -36,6 +36,7 @@ VidCraftAI 是一个面向专业视频创作的 AI 制片桌面应用。项目�
 │   └── repository.ts          # 数据仓储层
 ├── shared/
 │   ├── ipc.ts                 # IPC channel 常量
+│   ├── providerCatalog.ts     # 厂商直达入口、默认 Base URL 和费用说明
 │   └── types.ts               # 前后端共享类型
 ├── src/
 │   ├── main.tsx               # React 工作台
@@ -98,6 +99,16 @@ AI 能力按统一类型拆分：
 - 国内厂商：`kling`、`jimeng`、`tongyi`、`hunyuan`、`zhipu`、`volcengine`
 - 扩展厂商：`local`、`custom`
 
+每个厂商类型都有一份可编辑元数据：
+
+- 官网直达地址
+- 控制台直达地址
+- 价格/计费直达地址
+- 默认 Base URL
+- 费用说明
+
+这些信息来自 `shared/providerCatalog.ts`，保存厂商配置时会写入 `ai_providers` 表。应用只保存入口和说明，不伪造余额、消费记录或账单流水；真实费用必须以厂商控制台和价格页为准。
+
 国内厂商当前采用真实 HTTP 边界，不做假响应：
 
 - 健康检查：`{baseUrl}/models`
@@ -145,6 +156,8 @@ AI 能力按统一类型拆分：
 
 - 厂商类型
 - Base URL
+- 官网、控制台、价格/计费直达地址
+- 费用说明
 - API Key
 - 支持能力
 - 模型 ID
@@ -342,4 +355,3 @@ npm run dev
 - 新增文件系统能力必须走 Electron 主进程 IPC。
 - 新增数据库字段必须同步类型定义、迁移逻辑和测试。
 - 不格式化无关代码。
-

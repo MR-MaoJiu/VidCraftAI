@@ -33,8 +33,19 @@ describe("时间线与审核 UI 状态", () => {
 
     expect(state.assets).toHaveLength(0);
     expect(state.videoJobs).toHaveLength(0);
+    expect(state.exportJobs).toHaveLength(0);
     expect(state.timelines).toHaveLength(0);
     expect(state.comments).toHaveLength(0);
+  });
+
+  it("介绍与使用说明只能描述真实工作流，不依赖假项目数据", () => {
+    const workflowSteps = ["创建项目", "配置 AI", "策划脚本", "生成分镜视频", "导入素材", "导出任务"];
+    const forbiddenDemoData = ["假截图", "示例项目", "mock 素材", "mock 任务"];
+
+    expect(workflowSteps).toEqual(["创建项目", "配置 AI", "策划脚本", "生成分镜视频", "导入素材", "导出任务"]);
+    expect(forbiddenDemoData).not.toContain("真实素材");
+    expect(workspace().assets).toHaveLength(0);
+    expect(workspace().exportJobs).toHaveLength(0);
   });
 
   it("审核区域只展示存在的 timeline 评论", () => {

@@ -16,6 +16,7 @@ import type {
   Timeline,
   VideoGenerationJob
 } from "../shared/types";
+import { getProviderKindMetadata } from "../shared/providerCatalog";
 import { encryptSecret } from "./crypto";
 import type { Sqlite } from "./db";
 
@@ -23,7 +24,25 @@ const now = () => new Date().toISOString();
 
 export class Repository {
   constructor(private readonly db: Sqlite) {
+    this.ensureProviderMetadataColumns();
     this.ensureExportJobsTable();
+  }
+
+  private ensureProviderMetadataColumns() {
+    const table = this.db.prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'ai_providers'").get();
+    if (!table) return;
+
+    const columns = new Set((this.db.prepare("PRAGMA table_info(ai_providers)").all() as Array<{ name: string }>).map((column) => column.name));
+    const migrations = [
+      ["officialUrl", "ALTER TABLE ai_providers ADD COLUMN officialUrl TEXT"],
+      ["consoleUrl", "ALTER TABLE ai_providers ADD COLUMN consoleUrl TEXT"],
+      ["pricingUrl", "ALTER TABLE ai_providers ADD COLUMN pricingUrl TEXT"],
+      ["billingNotes", "ALTER TABLE ai_providers ADD COLUMN billingNotes TEXT"]
+    ] as const;
+
+    for (const [column, statement] of migrations) {
+      if (!columns.has(column)) this.db.exec(statement);
+    }
   }
 
   private ensureExportJobsTable() {
@@ -122,11 +141,16 @@ export class Repository {
     const existing = input.id
       ? (this.db.prepare("SELECT * FROM ai_providers WHERE id = ?").get(input.id) as AIProviderConfig | undefined)
       : undefined;
+    const metadata = getProviderKindMetadata(input.kind);
     const provider: AIProviderConfig = {
       id: input.id ?? randomUUID(),
       name: input.name,
       kind: input.kind,
-      baseUrl: input.baseUrl,
+      baseUrl: input.baseUrl || existing?.baseUrl || metadata.defaultBaseUrl,
+      officialUrl: input.officialUrl ?? existing?.officialUrl ?? metadata.officialUrl,
+      consoleUrl: input.consoleUrl ?? existing?.consoleUrl ?? metadata.consoleUrl,
+      pricingUrl: input.pricingUrl ?? existing?.pricingUrl ?? metadata.pricingUrl,
+      billingNotes: input.billingNotes ?? existing?.billingNotes ?? metadata.billingNotes,
       apiKeyEncrypted: input.apiKey ? encryptSecret(input.apiKey) : existing?.apiKeyEncrypted ?? null,
       capabilitiesJson: JSON.stringify(input.capabilities),
       enabled: input.enabled ? 1 : 0,
@@ -138,12 +162,16 @@ export class Repository {
     };
     this.db.prepare(`
       INSERT INTO ai_providers
-      (id, name, kind, baseUrl, apiKeyEncrypted, capabilitiesJson, enabled, lastHealthStatus, lastHealthMessage, lastHealthAt, createdAt, updatedAt)
-      VALUES (@id, @name, @kind, @baseUrl, @apiKeyEncrypted, @capabilitiesJson, @enabled, @lastHealthStatus, @lastHealthMessage, @lastHealthAt, @createdAt, @updatedAt)
+      (id, name, kind, baseUrl, officialUrl, consoleUrl, pricingUrl, billingNotes, apiKeyEncrypted, capabilitiesJson, enabled, lastHealthStatus, lastHealthMessage, lastHealthAt, createdAt, updatedAt)
+      VALUES (@id, @name, @kind, @baseUrl, @officialUrl, @consoleUrl, @pricingUrl, @billingNotes, @apiKeyEncrypted, @capabilitiesJson, @enabled, @lastHealthStatus, @lastHealthMessage, @lastHealthAt, @createdAt, @updatedAt)
       ON CONFLICT(id) DO UPDATE SET
         name = excluded.name,
         kind = excluded.kind,
         baseUrl = excluded.baseUrl,
+        officialUrl = excluded.officialUrl,
+        consoleUrl = excluded.consoleUrl,
+        pricingUrl = excluded.pricingUrl,
+        billingNotes = excluded.billingNotes,
         apiKeyEncrypted = excluded.apiKeyEncrypted,
         capabilitiesJson = excluded.capabilitiesJson,
         enabled = excluded.enabled,

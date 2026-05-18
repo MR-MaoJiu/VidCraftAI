@@ -178,6 +178,82 @@ h2 {
   grid-column: 1 / -1;
 }
 
+.introPanel {
+  display: grid;
+  gap: 18px;
+}
+
+.introHeader {
+  display: flex;
+  justify-content: space-between;
+  gap: 18px;
+  align-items: flex-start;
+}
+
+.introHeader h2 {
+  margin-bottom: 8px;
+}
+
+.introHeader p {
+  max-width: 780px;
+}
+
+.principleBadge {
+  flex: 0 0 auto;
+  min-height: 34px;
+  border-radius: 999px;
+  background: #ecfdf3;
+  color: #087443;
+  border: 1px solid #abefc6;
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  padding: 0 12px;
+  font-size: 13px;
+  font-weight: 650;
+}
+
+.workflowGuide {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 12px;
+}
+
+.guideStep {
+  border: 1px solid #e4e7ec;
+  border-radius: 8px;
+  padding: 14px;
+  display: grid;
+  grid-template-columns: 30px minmax(0, 1fr);
+  gap: 12px;
+  min-height: 132px;
+  background: #fbfcfe;
+}
+
+.guideStep > span {
+  width: 30px;
+  height: 30px;
+  border-radius: 8px;
+  background: #111318;
+  color: #ffffff;
+  display: grid;
+  place-items: center;
+  font-size: 13px;
+  font-weight: 750;
+}
+
+.guideStep strong {
+  display: block;
+  margin-bottom: 6px;
+  color: #232936;
+}
+
+.guideStep p {
+  color: #697386;
+  font-size: 13px;
+  line-height: 1.55;
+}
+
 label {
   display: grid;
   gap: 7px;
@@ -354,6 +430,89 @@ button:disabled {
   align-items: center;
   justify-content: center;
   gap: 7px;
+}
+
+.providerMetaBox, .providerCard {
+  border: 1px solid #e4e7ec;
+  border-radius: 8px;
+  background: #fbfcfe;
+  padding: 14px;
+  display: grid;
+  gap: 10px;
+  margin-bottom: 14px;
+}
+
+.providerMetaBox p, .providerCard p {
+  color: #5f6878;
+  font-size: 13px;
+  line-height: 1.5;
+}
+
+.linkRow {
+  display: flex;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.linkRow a, .disabledLink {
+  min-height: 30px;
+  border: 1px solid #d5dae3;
+  border-radius: 999px;
+  background: #ffffff;
+  color: #263243;
+  padding: 5px 10px;
+  font-size: 12px;
+  text-decoration: none;
+  display: inline-flex;
+  align-items: center;
+}
+
+.disabledLink {
+  color: #98a1af;
+}
+
+.providerGrid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+  margin-bottom: 22px;
+}
+
+.providerCard {
+  margin-bottom: 0;
+}
+
+.providerCardHeader {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.providerCardHeader strong, .providerCardHeader span {
+  display: block;
+}
+
+.providerCardHeader span {
+  color: #697386;
+  font-size: 12px;
+  margin-top: 4px;
+}
+
+.providerCardHeader button {
+  border: 1px solid #d5dae3;
+  background: #fff;
+  border-radius: 8px;
+  min-height: 34px;
+  padding: 0 10px;
+}
+
+.providerCard dl {
+  grid-template-columns: 74px 1fr;
+}
+
+.providerCard dd {
+  word-break: break-word;
 }
 
 .document {

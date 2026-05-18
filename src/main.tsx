@@ -4,6 +4,7 @@ import {
   Archive,
   Boxes,
   Clapperboard,
+  Compass,
   Download,
   FileText,
   Film,
@@ -13,6 +14,7 @@ import {
   Loader2,
   Play,
   Settings,
+  ShieldCheck,
   Sparkles,
   Upload,
   Video
@@ -33,10 +35,11 @@ import type {
   Timeline,
   VideoGenerationJob
 } from "../shared/types";
+import { getProviderKindMetadata, providerCatalog } from "../shared/providerCatalog";
 import "./styles.css";
 
 const capabilities: AICapability[] = ["text", "image", "video", "speech", "music", "transcription", "visionAnalysis"];
-const providerKinds: ProviderKind[] = ["openai", "replicate", "fal", "runway", "kling", "jimeng", "tongyi", "hunyuan", "zhipu", "volcengine", "local", "custom"];
+const providerKinds: ProviderKind[] = Object.keys(providerCatalog) as ProviderKind[];
 
 function api() {
   if (!window.vidcraft) throw new Error("Electron IPC 未就绪。");
@@ -167,6 +170,23 @@ function Overview({ state, workspace, onCreated }: { state: AppState; workspace:
   };
   return (
     <div className="gridTwo">
+      <section className="panel wide introPanel">
+        <div className="introHeader">
+          <div>
+            <h2><Compass size={20} /> 项目介绍与使用说明</h2>
+            <p className="muted">VidCraftAI 是面向本地项目资产管理、AI 生成编排和视频导出任务的桌面制片工作台。界面只展示真实落库的项目、素材、模型和任务，不用示例截图或假项目数据填充状态。</p>
+          </div>
+          <div className="principleBadge"><ShieldCheck size={16} /> 无 mock 原则</div>
+        </div>
+        <div className="workflowGuide" aria-label="完整工作流">
+          <GuideStep index="1" title="创建项目" body="选择本地父级目录后创建工作区，应用会建立 assets、exports、logs 等项目子目录。" />
+          <GuideStep index="2" title="配置 AI" body="在 AI 设置中保存厂商、Base URL、API Key 和模型能力，再执行连通性测试。" />
+          <GuideStep index="3" title="策划脚本" body="选择 text 模型，填写主题、受众、平台、风格和约束，生成内容会写入本地数据库。" />
+          <GuideStep index="4" title="生成分镜视频" body="用 text 模型拆解分镜，再为每个分镜选择 video 模型创建视频生成任务。" />
+          <GuideStep index="5" title="导入素材" body="在时间线页导入本地素材；素材列表只显示真实文件路径、类型、来源和许可记录。" />
+          <GuideStep index="6" title="导出任务" body="存在已保存时间线时，选择输出路径创建 MP4 导出任务，并查看 FFmpeg 检测结果或失败日志。" />
+        </div>
+      </section>
       <section className="panel">
         <h2>新建项目</h2>
         <p className="muted">项目会创建在你指定的本地目录，并建立 assets、exports、logs 子目录。</p>
@@ -201,10 +221,48 @@ function Overview({ state, workspace, onCreated }: { state: AppState; workspace:
   );
 }
 
+function GuideStep({ index, title, body }: { index: string; title: string; body: string }) {
+  return (
+    <article className="guideStep">
+      <span>{index}</span>
+      <div>
+        <strong>{title}</strong>
+        <p>{body}</p>
+      </div>
+    </article>
+  );
+}
+
 function SettingsView({ providers, models, onChanged }: { providers: AIProviderConfig[]; models: AIModelConfig[]; onChanged(): void }) {
-  const [provider, setProvider] = useState<SaveProviderInput>({ name: "", kind: "openai", baseUrl: "https://api.openai.com/v1", apiKey: "", capabilities: ["text", "video"], enabled: true });
+  const defaultProviderMetadata = getProviderKindMetadata("openai");
+  const [provider, setProvider] = useState<SaveProviderInput>({
+    name: "",
+    kind: "openai",
+    baseUrl: defaultProviderMetadata.defaultBaseUrl,
+    officialUrl: defaultProviderMetadata.officialUrl,
+    consoleUrl: defaultProviderMetadata.consoleUrl,
+    pricingUrl: defaultProviderMetadata.pricingUrl,
+    billingNotes: defaultProviderMetadata.billingNotes,
+    apiKey: "",
+    capabilities: ["text", "video"],
+    enabled: true
+  });
   const [model, setModel] = useState<SaveModelInput>({ providerId: "", modelId: "", capability: "text", defaultParams: {}, enabled: true });
   const [busy, setBusy] = useState<string | null>(null);
+  const selectedMetadata = getProviderKindMetadata(provider.kind);
+  const changeProviderKind = (kind: ProviderKind) => {
+    const metadata = getProviderKindMetadata(kind);
+    setProvider({
+      ...provider,
+      kind,
+      name: provider.name || metadata.displayName,
+      baseUrl: metadata.defaultBaseUrl,
+      officialUrl: metadata.officialUrl,
+      consoleUrl: metadata.consoleUrl,
+      pricingUrl: metadata.pricingUrl,
+      billingNotes: metadata.billingNotes
+    });
+  };
   const saveProvider = async () => {
     setBusy("provider");
     try {
@@ -237,8 +295,21 @@ function SettingsView({ providers, models, onChanged }: { providers: AIProviderC
       <section className="panel">
         <h2><KeyRound size={20} /> AI 厂商</h2>
         <label>名称<input value={provider.name} onChange={(event) => setProvider({ ...provider, name: event.target.value })} placeholder="OpenAI 主账号" /></label>
-        <label>厂商<select value={provider.kind} onChange={(event) => setProvider({ ...provider, kind: event.target.value as ProviderKind })}>{providerKinds.map((kind) => <option key={kind}>{kind}</option>)}</select></label>
+        <label>厂商<select value={provider.kind} onChange={(event) => changeProviderKind(event.target.value as ProviderKind)}>{providerKinds.map((kind) => <option key={kind} value={kind}>{providerCatalog[kind].displayName} · {kind}</option>)}</select></label>
+        <div className="providerMetaBox">
+          <strong>{selectedMetadata.displayName}</strong>
+          <p>{selectedMetadata.billingNotes}</p>
+          <div className="linkRow">
+            <ExternalLink href={provider.officialUrl ?? selectedMetadata.officialUrl} label="官网" />
+            <ExternalLink href={provider.consoleUrl ?? selectedMetadata.consoleUrl} label="控制台" />
+            <ExternalLink href={provider.pricingUrl ?? selectedMetadata.pricingUrl} label="价格/计费" />
+          </div>
+        </div>
         <label>Base URL<input value={provider.baseUrl} onChange={(event) => setProvider({ ...provider, baseUrl: event.target.value })} /></label>
+        <label>官网直达<input value={provider.officialUrl ?? ""} onChange={(event) => setProvider({ ...provider, officialUrl: event.target.value || null })} placeholder="https://..." /></label>
+        <label>控制台直达<input value={provider.consoleUrl ?? ""} onChange={(event) => setProvider({ ...provider, consoleUrl: event.target.value || null })} placeholder="https://..." /></label>
+        <label>价格/计费直达<input value={provider.pricingUrl ?? ""} onChange={(event) => setProvider({ ...provider, pricingUrl: event.target.value || null })} placeholder="https://..." /></label>
+        <label>费用说明<textarea value={provider.billingNotes ?? ""} onChange={(event) => setProvider({ ...provider, billingNotes: event.target.value || null })} /></label>
         <label>API Key<input type="password" value={provider.apiKey ?? ""} onChange={(event) => setProvider({ ...provider, apiKey: event.target.value })} /></label>
         <div className="chips">{capabilities.map((capability) => <button key={capability} className={provider.capabilities.includes(capability) ? "chip selected" : "chip"} onClick={() => setProvider({ ...provider, capabilities: toggle(provider.capabilities, capability) })}>{capability}</button>)}</div>
         <button className="primary" disabled={busy === "provider" || !provider.name || !provider.baseUrl} onClick={saveProvider}>保存厂商</button>
@@ -260,14 +331,9 @@ function SettingsView({ providers, models, onChanged }: { providers: AIProviderC
       </section>
       <section className="panel wide">
         <h2>已配置厂商</h2>
-        {providers.length === 0 ? <EmptyState title="空状态" body="这里不会展示默认厂商或假账号。" /> : (
-          <div className="table">
-            {providers.map((item) => (
-              <div className="tableRow" key={item.id}>
-                <strong>{item.name}</strong><span>{item.kind}</span><span>{item.lastHealthStatus}</span><span>{item.lastHealthMessage ?? "未测试"}</span>
-                <button onClick={() => test(item.id)}>{busy === item.id ? "测试中" : "连通性测试"}</button>
-              </div>
-            ))}
+        {providers.length === 0 ? <EmptyState title="空状态" body="当前还没有配置AI厂商" /> : (
+          <div className="providerGrid">
+            {providers.map((item) => <ProviderCard item={item} busy={busy === item.id} onTest={() => test(item.id)} key={item.id} />)}
           </div>
         )}
         <h2>已配置模型</h2>
@@ -275,6 +341,36 @@ function SettingsView({ providers, models, onChanged }: { providers: AIProviderC
       </section>
     </div>
   );
+}
+
+function ProviderCard({ item, busy, onTest }: { item: AIProviderConfig; busy: boolean; onTest(): void }) {
+  const metadata = getProviderKindMetadata(item.kind);
+  return (
+    <article className="providerCard">
+      <div className="providerCardHeader">
+        <div>
+          <strong>{item.name}</strong>
+          <span>{metadata.displayName} · {item.kind}</span>
+        </div>
+        <button onClick={onTest}>{busy ? "测试中" : "连通性测试"}</button>
+      </div>
+      <dl>
+        <dt>Base URL</dt><dd>{item.baseUrl}</dd>
+        <dt>状态</dt><dd>{item.lastHealthStatus} · {item.lastHealthMessage ?? "未测试"}</dd>
+      </dl>
+      <p>{item.billingNotes ?? metadata.billingNotes}</p>
+      <div className="linkRow">
+        <ExternalLink href={item.officialUrl ?? metadata.officialUrl} label="官网" />
+        <ExternalLink href={item.consoleUrl ?? metadata.consoleUrl} label="控制台" />
+        <ExternalLink href={item.pricingUrl ?? metadata.pricingUrl} label="价格/计费" />
+      </div>
+    </article>
+  );
+}
+
+function ExternalLink({ href, label }: { href: string | null | undefined; label: string }) {
+  if (!href) return <span className="disabledLink">{label}未配置</span>;
+  return <a href={href} target="_blank" rel="noreferrer">{label}</a>;
 }
 
 function ScriptView({ workspace, providers, textModels, onChanged }: { workspace: ProjectWorkspace | null; providers: AIProviderConfig[]; textModels: AIModelConfig[]; onChanged(): void }) {
