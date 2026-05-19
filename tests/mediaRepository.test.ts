@@ -1,6 +1,6 @@
 import Database from "better-sqlite3";
 import { createHash } from "node:crypto";
-import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { chmod, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
@@ -86,6 +86,56 @@ describe("素材导入与导出队列基础", () => {
     expect(metadata.sizeBytes).toBe(Buffer.byteLength(fileContent));
   });
 
+  it("上传角色参考图时会复制到项目角色素材目录并沿用角色命名", async () => {
+    const sourceFile = path.join(tempDir, "local-reference.png");
+    const fileContent = "角色参考图内容";
+    await writeFile(sourceFile, fileContent);
+    const project = repo.createProject({
+      name: "character-demo",
+      rootPath: tempDir,
+      aspectRatio: "16:9",
+      frameRate: 30,
+      targetPlatform: "web"
+    });
+    const character = repo.saveCharacter({
+      projectId: project.id,
+      name: "林夏",
+      roleType: "lead",
+      age: "",
+      gender: "",
+      identity: "",
+      personality: "",
+      speakingStyle: "",
+      behaviorNotes: "",
+      goals: "",
+      appearance: "",
+      wardrobe: "",
+      relationships: "",
+      positivePrompt: "",
+      negativePrompt: ""
+    });
+
+    const [asset] = await new MediaService(repo).importAssets({
+      projectId: project.id,
+      filePaths: [sourceFile],
+      type: "image",
+      license: "角色参考图",
+      characterId: character.id
+    });
+
+    const expectedHash = createHash("sha256").update(fileContent).digest("hex");
+    const metadata = JSON.parse(asset.metadataJson) as { assetRole: string; linkedCharacterId: string; originalBasename: string };
+    expect(asset.filePath).not.toBe(sourceFile);
+    expect(asset.filePath).toContain(path.join("assets", "characters", "林夏-"));
+    expect(asset.filePath.endsWith(".png")).toBe(true);
+    expect(await readFile(asset.filePath, "utf8")).toBe(fileContent);
+    expect(asset.hash).toBe(expectedHash);
+    expect(asset.source).toBe("local");
+    expect(metadata.assetRole).toBe("character_reference");
+    expect(metadata.linkedCharacterId).toBe(character.id);
+    expect(metadata.originalBasename).toBe("local-reference.png");
+  });
+
   it("创建导出任务时 FFmpeg 缺失会持久化失败状态", async () => {
     const project = repo.createProject({
       name: "export-demo",
@@ -108,5 +158,104 @@ describe("素材导入与导出队列基础", () => {
     expect(job.errorLog).toContain("FFmpeg");
     expect(persisted.status).toBe("failed");
     expect(persisted.format).toBe("mp4");
+  });
+
+  it("创建导出任务时会按时间线视频轨调用 FFmpeg concat 输出", async () => {
+    const project = repo.createProject({
+      name: "render-demo",
+      rootPath: tempDir,
+      aspectRatio: "16:9",
+      frameRate: 30,
+      targetPlatform: "web"
+    });
+    const ffmpegPath = path.join(tempDir, "ffmpeg-test");
+    const argsLogPath = path.join(tempDir, "ffmpeg-args.txt");
+    await writeFile(ffmpegPath, `#!/bin/sh\nprintf "%s\\n" "$@" > "${argsLogPath}"\nexit 0\n`);
+    await chmod(ffmpegPath, 0o755);
+    const clipPath = path.join(tempDir, "render-source.mp4");
+    await writeFile(clipPath, "video");
+    const asset = repo.insertAsset({
+      projectId: project.id,
+      type: "video",
+      source: "local",
+      filePath: clipPath,
+      hash: "hash",
+      metadataJson: "{}",
+      license: null
+    });
+    const timeline = db.prepare("SELECT * FROM timelines WHERE projectId = ?").get(project.id) as { id: string };
+    db.prepare("UPDATE timelines SET tracksJson = ? WHERE id = ?").run(JSON.stringify([{ type: "video", clips: [{ assetId: asset.id, startSeconds: 0, durationSeconds: 5, inSeconds: 1, outSeconds: 4 }] }]), timeline.id);
+    const service = new MediaService(repo, { ffmpegPath });
+
+    const job = await service.createExportJob({
+      projectId: project.id,
+      timelineId: timeline.id,
+      outputPath: path.join(project.rootPath, "exports", "final.mp4")
+    });
+    const args = await readFile(argsLogPath, "utf8");
+
+    expect(job.status).toBe("succeeded");
+    expect(args).toContain("concat");
+    expect(args).toContain("final.mp4");
+    const concatListPath = args.split(/\r?\n/).find((line) => line.includes(".vidcraft-concat"));
+    expect(concatListPath).toBeTruthy();
+    const concatList = await readFile(concatListPath!, "utf8");
+    expect(concatList).toContain("inpoint 1");
+    expect(concatList).toContain("outpoint 4");
+  });
+
+  it("时间线包含音频轨时会走 FFmpeg filter_complex 多轨渲染", async () => {
+    const project = repo.createProject({
+      name: "multitrack-render-demo",
+      rootPath: tempDir,
+      aspectRatio: "16:9",
+      frameRate: 30,
+      targetPlatform: "web"
+    });
+    const ffmpegPath = path.join(tempDir, "ffmpeg-multitrack-test");
+    const argsLogPath = path.join(tempDir, "ffmpeg-multitrack-args.txt");
+    await writeFile(ffmpegPath, `#!/bin/sh\nprintf "%s\\n" "$@" > "${argsLogPath}"\nexit 0\n`);
+    await chmod(ffmpegPath, 0o755);
+    const videoPath = path.join(tempDir, "render-source.mp4");
+    const audioPath = path.join(tempDir, "music.wav");
+    await writeFile(videoPath, "video");
+    await writeFile(audioPath, "audio");
+    const videoAsset = repo.insertAsset({
+      projectId: project.id,
+      type: "video",
+      source: "local",
+      filePath: videoPath,
+      hash: "hash-video",
+      metadataJson: "{}",
+      license: null
+    });
+    const audioAsset = repo.insertAsset({
+      projectId: project.id,
+      type: "audio",
+      source: "local",
+      filePath: audioPath,
+      hash: "hash-audio",
+      metadataJson: "{}",
+      license: null
+    });
+    const timeline = db.prepare("SELECT * FROM timelines WHERE projectId = ?").get(project.id) as { id: string };
+    db.prepare("UPDATE timelines SET tracksJson = ? WHERE id = ?").run(JSON.stringify([
+      { type: "video", clips: [{ assetId: videoAsset.id, startSeconds: 0, durationSeconds: 5, inSeconds: 0, outSeconds: 5 }] },
+      { type: "audio", clips: [{ assetId: audioAsset.id, startSeconds: 1, durationSeconds: 4, inSeconds: 0, outSeconds: 4, volume: 0.5 }] }
+    ]), timeline.id);
+    const service = new MediaService(repo, { ffmpegPath });
+
+    const job = await service.createExportJob({
+      projectId: project.id,
+      timelineId: timeline.id,
+      outputPath: path.join(project.rootPath, "exports", "final.mp4")
+    });
+    const args = await readFile(argsLogPath, "utf8");
+
+    expect(job.status).toBe("succeeded");
+    expect(args).toContain("filter_complex");
+    expect(args).toContain("amix");
+    expect(args).toContain("libx264");
+    expect(args).toContain("aac");
   });
 });

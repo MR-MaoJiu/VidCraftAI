@@ -1,6 +1,6 @@
-import { createHash } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { createReadStream } from "node:fs";
-import { stat } from "node:fs/promises";
+import { copyFile, mkdir, stat, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
@@ -27,11 +27,14 @@ export class MediaService {
 
   async importAssets(input: ImportAssetsInput): Promise<Asset[]> {
     if (!input.filePaths.length) throw new Error("请选择至少一个素材文件。");
-    this.repo.getProject(input.projectId);
+    const project = this.repo.getProject(input.projectId);
+    const character = input.characterId ? this.repo.getCharacter(input.characterId) : null;
+    if (character && character.projectId !== input.projectId) throw new Error("角色不属于当前项目。");
+    if (character && input.type && input.type !== "image") throw new Error("角色参考图只能导入图片素材。");
 
     const assets: Asset[] = [];
     for (const filePath of input.filePaths) {
-      const asset = await this.buildLocalAsset(input.projectId, filePath, input.type, input.license ?? null);
+      const asset = await this.buildLocalAsset(input.projectId, filePath, input.type, input.license ?? null, character, project.rootPath);
       assets.push(this.repo.insertAsset(asset));
     }
     return assets;
@@ -50,10 +53,32 @@ export class MediaService {
 
     try {
       await this.assertFfmpegAvailable();
-      return job;
+      return await this.renderTimelineExport(job.id);
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
       return this.repo.updateExportJob({ ...job, status: "failed", errorLog: message });
+    }
+  }
+
+  private async renderTimelineExport(jobId: string) {
+    const job = this.repo.getExportJob(jobId);
+    const timeline = this.repo.getTimeline(job.timelineId);
+    const timelinePlan = collectTimelineClips(timeline.tracksJson, (assetId) => this.repo.getAsset(assetId));
+    if (timelinePlan.video.length === 0) throw new Error("时间线没有可导出的视频片段。");
+
+    const outputDir = path.dirname(job.outputPath);
+    await mkdir(outputDir, { recursive: true });
+    const args = timelinePlan.audio.length > 0 || timelinePlan.subtitles.length > 0 || timelinePlan.video.some((clip) => clip.transition)
+      ? buildFilterRenderArgs(timelinePlan, job.outputPath)
+      : await buildConcatRenderArgs(timelinePlan.video, outputDir, job.outputPath);
+
+    const running = this.repo.updateExportJob({ ...job, status: "running", errorLog: null });
+    try {
+      await execFileAsync(this.ffmpegPath, args);
+      return this.repo.updateExportJob({ ...running, status: "succeeded", errorLog: null });
+    } catch (error) {
+      const cause = error instanceof Error ? error.message : String(error);
+      throw new Error(`FFmpeg 导出失败：${cause}`);
     }
   }
 
@@ -61,7 +86,9 @@ export class MediaService {
     projectId: string,
     filePath: string,
     explicitType: Asset["type"] | undefined,
-    license: string | null
+    license: string | null,
+    character: { id: string; name: string } | null,
+    projectRootPath: string
   ): Promise<Omit<Asset, "id" | "createdAt">> {
     const absolutePath = path.resolve(filePath);
     const fileStat = await stat(absolutePath);
@@ -69,12 +96,19 @@ export class MediaService {
 
     const extension = path.extname(absolutePath).toLowerCase();
     const type = explicitType ?? inferAssetType(extension);
+    if (character && type !== "image") throw new Error("角色参考图只能导入图片素材。");
+    const storedPath = character ? await copyCharacterReferenceImage(projectRootPath, character.name, absolutePath, extension) : absolutePath;
+    const storedStat = character ? await stat(storedPath) : fileStat;
     const metadata = {
-      basename: path.basename(absolutePath),
+      basename: path.basename(storedPath),
+      originalBasename: path.basename(absolutePath),
+      originalPath: character ? absolutePath : undefined,
       extension,
-      sizeBytes: fileStat.size,
-      createdAt: fileStat.birthtime.toISOString(),
-      modifiedAt: fileStat.mtime.toISOString(),
+      sizeBytes: storedStat.size,
+      createdAt: storedStat.birthtime.toISOString(),
+      modifiedAt: storedStat.mtime.toISOString(),
+      assetRole: character ? "character_reference" : undefined,
+      linkedCharacterId: character?.id,
       importedAt: new Date().toISOString()
     };
 
@@ -82,8 +116,8 @@ export class MediaService {
       projectId,
       type,
       source: "local",
-      filePath: absolutePath,
-      hash: await sha256File(absolutePath),
+      filePath: storedPath,
+      hash: await sha256File(storedPath),
       metadataJson: JSON.stringify(metadata),
       license
     };
@@ -97,6 +131,134 @@ export class MediaService {
       throw new Error(`未检测到可用的 FFmpeg，导出任务失败：${cause}`);
     }
   }
+}
+
+async function copyCharacterReferenceImage(projectRootPath: string, characterName: string, sourcePath: string, extension: string) {
+  const directory = path.join(projectRootPath, "assets", "characters");
+  await mkdir(directory, { recursive: true });
+  const fileName = `${sanitizeCharacterFileName(characterName)}-${Date.now()}${extension || ".png"}`;
+  const targetPath = path.join(directory, fileName);
+  await copyFile(sourcePath, targetPath);
+  return targetPath;
+}
+
+function sanitizeCharacterFileName(name: string) {
+  return name.replace(/[^\w\u4e00-\u9fa5-]+/g, "_") || "character";
+}
+
+type RenderClip = {
+  filePath: string;
+  startSeconds: number;
+  durationSeconds: number;
+  inSeconds: number;
+  outSeconds: number;
+  volume: number;
+  transition: string;
+};
+
+type TimelineRenderPlan = {
+  video: RenderClip[];
+  audio: RenderClip[];
+  subtitles: RenderClip[];
+};
+
+async function buildConcatRenderArgs(videoClips: RenderClip[], outputDir: string, outputPath: string) {
+    const listPath = path.join(outputDir, `.vidcraft-concat-${randomUUID()}.txt`);
+    await writeFile(listPath, videoClips.map((clip) => {
+      const lines = [`file '${escapeFfmpegConcatPath(clip.filePath)}'`];
+      if (clip.inSeconds > 0) lines.push(`inpoint ${clip.inSeconds}`);
+      if (clip.outSeconds > clip.inSeconds) lines.push(`outpoint ${clip.outSeconds}`);
+      return lines.join("\n");
+    }).join("\n"));
+  return ["-y", "-f", "concat", "-safe", "0", "-i", listPath, "-c", "copy", outputPath];
+}
+
+function buildFilterRenderArgs(plan: TimelineRenderPlan, outputPath: string) {
+  const args = ["-y"];
+  const videoLabels: string[] = [];
+  const audioLabels: string[] = [];
+  const filters: string[] = [];
+  let inputIndex = 0;
+
+  for (const clip of plan.video) {
+    args.push("-ss", String(clip.inSeconds), "-t", String(Math.max(0.1, clip.outSeconds - clip.inSeconds)), "-i", clip.filePath);
+    filters.push(`[${inputIndex}:v:0]setpts=PTS-STARTPTS[v${videoLabels.length}]`);
+    videoLabels.push(`[v${videoLabels.length}]`);
+    inputIndex += 1;
+  }
+
+  for (const clip of plan.audio) {
+    args.push("-ss", String(clip.inSeconds), "-t", String(Math.max(0.1, clip.outSeconds - clip.inSeconds)), "-i", clip.filePath);
+    const delay = Math.round(clip.startSeconds * 1000);
+    filters.push(`[${inputIndex}:a:0]asetpts=PTS-STARTPTS,adelay=${delay}|${delay},volume=${clip.volume}[a${audioLabels.length}]`);
+    audioLabels.push(`[a${audioLabels.length}]`);
+    inputIndex += 1;
+  }
+
+  const concatLabel = plan.subtitles.length > 0 ? "[vbase]" : "[vout]";
+  filters.push(`${videoLabels.join("")}concat=n=${videoLabels.length}:v=1:a=0${concatLabel}`);
+  if (plan.subtitles.length > 0) {
+    filters.push(`[vbase]subtitles='${escapeFilterPath(plan.subtitles[0].filePath)}'[vout]`);
+  }
+  if (audioLabels.length > 0) {
+    filters.push(`${audioLabels.join("")}amix=inputs=${audioLabels.length}:duration=longest:dropout_transition=0[aout]`);
+  }
+
+  args.push("-filter_complex", filters.join(";"), "-map", "[vout]");
+  if (audioLabels.length > 0) args.push("-map", "[aout]");
+  args.push("-c:v", "libx264", "-pix_fmt", "yuv420p");
+  if (audioLabels.length > 0) args.push("-c:a", "aac");
+  args.push("-shortest", outputPath);
+  return args;
+}
+
+function collectTimelineClips(tracksJson: string, getAsset: (assetId: string) => Asset): TimelineRenderPlan {
+  const plan: TimelineRenderPlan = { video: [], audio: [], subtitles: [] };
+  try {
+    const tracks = JSON.parse(tracksJson) as Array<{ type?: string; clips?: Array<Record<string, unknown>> }>;
+    if (!Array.isArray(tracks)) return plan;
+    for (const track of tracks) {
+      const clips = Array.isArray(track.clips) ? track.clips : [];
+      for (const clip of clips) {
+        const assetId = String(clip.assetId ?? "");
+        if (!assetId) throw new Error("时间线片段缺少素材 ID。");
+        const asset = getAsset(assetId);
+        const durationSeconds = normalizeSeconds(clip.durationSeconds, 0);
+        const inSeconds = normalizeSeconds(clip.inSeconds, 0);
+        const outSeconds = normalizeSeconds(clip.outSeconds, inSeconds + durationSeconds);
+        const renderClip: RenderClip = {
+          filePath: asset.filePath,
+          startSeconds: normalizeSeconds(clip.startSeconds, 0),
+          durationSeconds,
+          inSeconds,
+          outSeconds: Math.max(inSeconds + 0.1, outSeconds),
+          volume: Math.min(2, normalizeSeconds(clip.volume, 1)),
+          transition: String(clip.transition ?? "")
+        };
+        if (track.type === "video" && asset.type === "video") plan.video.push(renderClip);
+        if ((track.type === "audio" || track.type === "voiceover") && asset.type === "audio") plan.audio.push(renderClip);
+        if (track.type === "subtitle" && asset.type === "subtitle") plan.subtitles.push(renderClip);
+      }
+    }
+    plan.video.sort((a, b) => a.startSeconds - b.startSeconds);
+    plan.audio.sort((a, b) => a.startSeconds - b.startSeconds);
+    return plan;
+  } catch {
+    return plan;
+  }
+}
+
+function normalizeSeconds(value: unknown, fallback: number) {
+  const numberValue = Number(value);
+  return Number.isFinite(numberValue) ? Math.max(0, numberValue) : fallback;
+}
+
+function escapeFfmpegConcatPath(filePath: string) {
+  return filePath.replace(/'/g, "'\\''");
+}
+
+function escapeFilterPath(filePath: string) {
+  return filePath.replace(/\\/g, "\\\\").replace(/:/g, "\\:").replace(/'/g, "\\'");
 }
 
 function inferAssetType(extension: string): Asset["type"] {

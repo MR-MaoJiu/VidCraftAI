@@ -17,6 +17,7 @@ export type ProviderKind =
   | "tongyi"
   | "hunyuan"
   | "zhipu"
+  | "deepseek"
   | "volcengine"
   | "local"
   | "custom";
@@ -41,6 +42,10 @@ export type CollaborationMemberStatus = "active" | "invited" | "disabled";
 
 export type CollaborationEventTarget =
   | "project"
+  | "seriesBible"
+  | "character"
+  | "episode"
+  | "continuity"
   | "brief"
   | "script"
   | "storyboard"
@@ -53,6 +58,17 @@ export type CollaborationEventTarget =
 export type CollaborationEventAction =
   | "projectCreated"
   | "projectImported"
+  | "seriesBibleUpdated"
+  | "seriesBibleConfirmed"
+  | "characterUpdated"
+  | "characterLocked"
+  | "characterDeleted"
+  | "episodeUpdated"
+  | "episodeConfirmed"
+  | "episodeDeleted"
+  | "continuityUpdated"
+  | "continuityConfirmed"
+  | "continuityDeleted"
   | "syncConfigured"
   | "syncCompleted"
   | "syncFailed"
@@ -61,8 +77,11 @@ export type CollaborationEventAction =
   | "scriptGenerated"
   | "scriptUpdated"
   | "scriptRestored"
+  | "scriptDeleted"
   | "storyboardGenerated"
   | "storyboardSceneUpdated"
+  | "storyboardSceneDeleted"
+  | "timelineUpdated"
   | "assetImported"
   | "exportCreated"
   | "reviewCommentCreated"
@@ -76,6 +95,7 @@ export interface Project {
   aspectRatio: string;
   frameRate: number;
   targetPlatform: string;
+  pinnedAt: string | null;
   createdAt: string;
   updatedAt: string;
 }
@@ -97,15 +117,18 @@ export interface ProductionBrief {
 export interface ScriptDocument {
   id: string;
   projectId: string;
+  episodeId: string | null;
   title: string;
   body: string;
+  confirmedVersionId: string | null;
+  status: "draft" | "confirmed";
   aiProviderId: string | null;
   aiModelId: string | null;
   createdAt: string;
   updatedAt: string;
 }
 
-export type ScriptVersionSource = "generated" | "manual" | "ai_revision" | "restore";
+export type ScriptVersionSource = "generated" | "manual" | "ai_revision" | "restore" | "merge";
 
 export interface ScriptVersion {
   id: string;
@@ -121,10 +144,171 @@ export interface ScriptVersion {
   createdAt: string;
 }
 
+export type VersionSource = "generated" | "manual" | "ai_revision" | "restore";
+
+export interface SeriesBible {
+  id: string;
+  projectId: string;
+  title: string;
+  logline: string;
+  genre: string;
+  worldRules: string;
+  visualStyle: string;
+  narrativeTone: string;
+  constraints: string;
+  confirmedVersionId: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface SeriesBibleVersion {
+  id: string;
+  bibleId: string;
+  projectId: string;
+  versionNumber: number;
+  title: string;
+  logline: string;
+  genre: string;
+  worldRules: string;
+  visualStyle: string;
+  narrativeTone: string;
+  constraints: string;
+  source: VersionSource;
+  changeSummary: string | null;
+  createdAt: string;
+}
+
+export interface CharacterProfile {
+  id: string;
+  projectId: string;
+  name: string;
+  roleType: "lead" | "supporting" | "guest" | "extra";
+  age: string;
+  gender: string;
+  identity: string;
+  personality: string;
+  speakingStyle: string;
+  behaviorNotes: string;
+  goals: string;
+  appearance: string;
+  wardrobe: string;
+  relationships: string;
+  positivePrompt: string;
+  negativePrompt: string;
+  referenceAssetId: string | null;
+  lockedVersionId: string | null;
+  status: "draft" | "locked";
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface CharacterVersion {
+  id: string;
+  characterId: string;
+  projectId: string;
+  versionNumber: number;
+  name: string;
+  roleType: CharacterProfile["roleType"];
+  age: string;
+  gender: string;
+  identity: string;
+  personality: string;
+  speakingStyle: string;
+  behaviorNotes: string;
+  goals: string;
+  appearance: string;
+  wardrobe: string;
+  relationships: string;
+  positivePrompt: string;
+  negativePrompt: string;
+  referenceAssetId: string | null;
+  source: VersionSource;
+  changeSummary: string | null;
+  createdAt: string;
+}
+
+export interface Episode {
+  id: string;
+  projectId: string;
+  episodeNumber: number;
+  title: string;
+  goal: string;
+  previousRecap: string;
+  participatingCharacterIdsJson: string;
+  newCharacterNotes: string;
+  keyEvents: string;
+  conflict: string;
+  endingState: string;
+  nextImpact: string;
+  confirmedVersionId: string | null;
+  status: "planning" | "confirmed" | "scripting" | "storyboarding" | "generating" | "completed";
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface EpisodeVersion {
+  id: string;
+  episodeId: string;
+  projectId: string;
+  versionNumber: number;
+  episodeNumber: number;
+  title: string;
+  goal: string;
+  previousRecap: string;
+  participatingCharacterIdsJson: string;
+  newCharacterNotes: string;
+  keyEvents: string;
+  conflict: string;
+  endingState: string;
+  nextImpact: string;
+  source: VersionSource;
+  changeSummary: string | null;
+  createdAt: string;
+}
+
+export interface ContinuityLedger {
+  id: string;
+  projectId: string;
+  episodeId: string | null;
+  characterStates: string;
+  relationshipStates: string;
+  propStates: string;
+  locationStates: string;
+  openThreads: string;
+  mustContinue: string;
+  confirmedVersionId: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface ContinuityLedgerVersion {
+  id: string;
+  ledgerId: string;
+  projectId: string;
+  episodeId: string | null;
+  versionNumber: number;
+  characterStates: string;
+  relationshipStates: string;
+  propStates: string;
+  locationStates: string;
+  openThreads: string;
+  mustContinue: string;
+  source: VersionSource;
+  changeSummary: string | null;
+  createdAt: string;
+}
+
 export interface StoryboardScene {
   id: string;
   projectId: string;
   scriptId: string | null;
+  episodeId: string | null;
+  characterIdsJson: string;
+  characterVersionIdsJson: string;
+  referenceAssetIdsJson: string;
+  containsFace: number;
+  requiresIdentityConsistency: number;
+  confirmedVersionId: string | null;
   sceneNumber: number;
   title: string;
   description: string;
@@ -143,6 +327,7 @@ export interface StoryboardSceneVersion {
   sceneId: string;
   projectId: string;
   scriptId: string | null;
+  episodeId: string | null;
   versionNumber: number;
   title: string;
   description: string;
@@ -151,7 +336,12 @@ export interface StoryboardSceneVersion {
   durationSeconds: number;
   videoPrompt: string;
   audioPrompt: string;
-  source: "generated" | "manual";
+  characterIdsJson: string;
+  characterVersionIdsJson: string;
+  referenceAssetIdsJson: string;
+  containsFace: number;
+  requiresIdentityConsistency: number;
+  source: "generated" | "manual" | "restore";
   changeSummary: string | null;
   createdAt: string;
 }
@@ -221,6 +411,8 @@ export interface VideoGenerationJob {
   modelId: string;
   prompt: string;
   referenceAssetId: string | null;
+  referenceAssetIdsJson: string;
+  characterVersionIdsJson: string;
   durationSeconds: number;
   aspectRatio: string;
   status: JobStatus;
@@ -239,6 +431,69 @@ export interface Timeline {
   renderConfigJson: string;
   createdAt: string;
   updatedAt: string;
+}
+
+export type TimelineTrackType = "video" | "audio" | "subtitle" | "voiceover" | "overlay";
+
+export interface AddAssetToTimelineInput {
+  projectId: string;
+  timelineId: string;
+  assetId: string;
+  trackType?: TimelineTrackType;
+  title?: string | null;
+  startSeconds?: number | null;
+  durationSeconds?: number | null;
+}
+
+export interface UpdateTimelineClipInput {
+  projectId: string;
+  timelineId: string;
+  clipId: string;
+  title?: string | null;
+  startSeconds?: number | null;
+  durationSeconds?: number | null;
+  inSeconds?: number | null;
+  outSeconds?: number | null;
+  volume?: number | null;
+  transition?: string | null;
+}
+
+export interface RemoveTimelineClipInput {
+  projectId: string;
+  timelineId: string;
+  clipId: string;
+}
+
+export interface PreviewScriptMergeInput {
+  scriptId: string;
+  baseVersionId: string;
+  localVersionId: string;
+  remoteVersionId: string;
+}
+
+export interface ScriptMergeConflict {
+  field: "title" | "body";
+  index: number;
+  base: string;
+  local: string;
+  remote: string;
+}
+
+export interface ScriptMergePreview {
+  scriptId: string;
+  baseVersionId: string;
+  localVersionId: string;
+  remoteVersionId: string;
+  mergedTitle: string;
+  mergedBody: string;
+  hasConflicts: boolean;
+  conflicts: ScriptMergeConflict[];
+}
+
+export interface ApplyScriptMergeInput extends PreviewScriptMergeInput {
+  mergedTitle: string;
+  mergedBody: string;
+  changeSummary?: string | null;
 }
 
 export interface ReviewComment {
@@ -309,6 +564,11 @@ export interface ImportProjectInput {
   targetPlatform?: string;
 }
 
+export interface DeleteProjectInput {
+  projectId: string;
+  deleteFiles?: boolean;
+}
+
 export interface ChooseDirectoryResult {
   canceled: boolean;
   path: string | null;
@@ -317,6 +577,11 @@ export interface ChooseDirectoryResult {
 export interface ChooseFilesResult {
   canceled: boolean;
   paths: string[];
+}
+
+export interface ChooseFileResult {
+  canceled: boolean;
+  path: string | null;
 }
 
 export interface ChooseSaveFileResult {
@@ -377,12 +642,146 @@ export interface GenerateScriptInput {
   providerId: string;
   modelConfigId: string;
   brief: Omit<ProductionBrief, "id" | "createdAt" | "updatedAt" | "resultJson">;
+  episodeId?: string | null;
+}
+
+export interface ImportScreenplayOutlineInput {
+  projectId: string;
+  filePath: string;
+  providerId: string;
+  modelConfigId: string;
+}
+
+export interface ImportScreenplayOutlineResult {
+  bible: SeriesBible;
+  characters: CharacterProfile[];
+  episodes: Episode[];
+  scripts: ScriptDocument[];
 }
 
 export interface UpdateScriptInput {
   scriptId: string;
   title: string;
   body: string;
+  changeSummary?: string;
+}
+
+export interface UpsertSeriesBibleInput {
+  projectId: string;
+  bibleId?: string;
+  title: string;
+  logline: string;
+  genre: string;
+  worldRules: string;
+  visualStyle: string;
+  narrativeTone: string;
+  constraints: string;
+  source?: VersionSource;
+  changeSummary?: string;
+}
+
+export interface SaveCharacterInput {
+  projectId: string;
+  characterId?: string;
+  name: string;
+  roleType: CharacterProfile["roleType"];
+  age: string;
+  gender: string;
+  identity: string;
+  personality: string;
+  speakingStyle: string;
+  behaviorNotes: string;
+  goals: string;
+  appearance: string;
+  wardrobe: string;
+  relationships: string;
+  positivePrompt: string;
+  negativePrompt: string;
+  referenceAssetId?: string | null;
+  source?: VersionSource;
+  changeSummary?: string;
+}
+
+export interface GenerateCharacterReferenceImageInput {
+  projectId: string;
+  characterId: string;
+  providerId: string;
+  modelConfigId: string;
+  prompt?: string;
+}
+
+export interface ReviseSeriesBibleInput {
+  bibleId: string;
+  providerId: string;
+  modelConfigId: string;
+  instruction: string;
+}
+
+export interface ReviseCharacterInput {
+  characterId: string;
+  providerId: string;
+  modelConfigId: string;
+  instruction: string;
+}
+
+export interface ReviseEpisodeInput {
+  episodeId: string;
+  providerId: string;
+  modelConfigId: string;
+  instruction: string;
+}
+
+export interface GenerateContinuityLedgerInput {
+  projectId: string;
+  episodeId?: string | null;
+  providerId: string;
+  modelConfigId: string;
+  instruction?: string;
+}
+
+export interface ConfirmVideoCandidateInput {
+  projectId: string;
+  jobId: string;
+  timelineId: string;
+}
+
+export interface CreateReviewCommentInput {
+  projectId: string;
+  targetType: ReviewComment["targetType"];
+  targetId: string;
+  body: string;
+  locator?: Record<string, unknown> | null;
+  authorMemberId?: string | null;
+}
+
+export interface SaveEpisodeInput {
+  projectId: string;
+  episodeId?: string;
+  episodeNumber: number;
+  title: string;
+  goal: string;
+  previousRecap: string;
+  participatingCharacterIds: string[];
+  newCharacterNotes: string;
+  keyEvents: string;
+  conflict: string;
+  endingState: string;
+  nextImpact: string;
+  source?: VersionSource;
+  changeSummary?: string;
+}
+
+export interface SaveContinuityLedgerInput {
+  projectId: string;
+  ledgerId?: string;
+  episodeId?: string | null;
+  characterStates: string;
+  relationshipStates: string;
+  propStates: string;
+  locationStates: string;
+  openThreads: string;
+  mustContinue: string;
+  source?: VersionSource;
   changeSummary?: string;
 }
 
@@ -414,6 +813,9 @@ export interface UpdateStoryboardSceneInput {
   durationSeconds: number;
   videoPrompt: string;
   audioPrompt: string;
+  characterIds?: string[];
+  containsFace?: boolean;
+  requiresIdentityConsistency?: boolean;
   changeSummary?: string;
 }
 
@@ -434,6 +836,7 @@ export interface ImportAssetsInput {
   filePaths: string[];
   type?: Asset["type"];
   license?: string | null;
+  characterId?: string;
 }
 
 export interface CreateExportJobInput {
@@ -465,6 +868,14 @@ export interface AppState {
 
 export interface ProjectWorkspace {
   project: Project;
+  seriesBible: SeriesBible | null;
+  seriesBibleVersions: SeriesBibleVersion[];
+  characters: CharacterProfile[];
+  characterVersions: CharacterVersion[];
+  episodes: Episode[];
+  episodeVersions: EpisodeVersion[];
+  continuityLedgers: ContinuityLedger[];
+  continuityLedgerVersions: ContinuityLedgerVersion[];
   briefs: ProductionBrief[];
   scripts: ScriptDocument[];
   scriptVersions: ScriptVersion[];
@@ -484,29 +895,63 @@ export interface VidCraftApi {
   getAppState(): Promise<AppState>;
   chooseDirectory(): Promise<ChooseDirectoryResult>;
   chooseFiles(): Promise<ChooseFilesResult>;
+  chooseScreenplayFile(): Promise<ChooseFileResult>;
   chooseSaveFile(defaultPath?: string): Promise<ChooseSaveFileResult>;
   createProject(input: CreateProjectInput): Promise<Project>;
   importProject(input: ImportProjectInput): Promise<Project>;
+  setProjectPinned(projectId: string, pinned: boolean): Promise<Project>;
+  deleteProject(input: DeleteProjectInput): Promise<void>;
   getProjectWorkspace(projectId: string): Promise<ProjectWorkspace>;
+  saveSeriesBible(input: UpsertSeriesBibleInput): Promise<SeriesBible>;
+  reviseSeriesBible(input: ReviseSeriesBibleInput): Promise<SeriesBible>;
+  confirmSeriesBibleVersion(bibleId: string, versionId: string): Promise<SeriesBible>;
+  saveCharacter(input: SaveCharacterInput): Promise<CharacterProfile>;
+  deleteCharacter(characterId: string): Promise<void>;
+  reviseCharacter(input: ReviseCharacterInput): Promise<CharacterProfile>;
+  generateCharacterReferenceImage(input: GenerateCharacterReferenceImageInput): Promise<Asset>;
+  setCharacterReferenceAsset(characterId: string, assetId: string): Promise<CharacterProfile>;
+  lockCharacter(characterId: string, versionId?: string): Promise<CharacterProfile>;
+  saveEpisode(input: SaveEpisodeInput): Promise<Episode>;
+  deleteEpisode(episodeId: string): Promise<void>;
+  reviseEpisode(input: ReviseEpisodeInput): Promise<Episode>;
+  confirmEpisodeVersion(episodeId: string, versionId: string): Promise<Episode>;
+  saveContinuityLedger(input: SaveContinuityLedgerInput): Promise<ContinuityLedger>;
+  deleteContinuityLedger(ledgerId: string): Promise<void>;
+  generateContinuityLedger(input: GenerateContinuityLedgerInput): Promise<ContinuityLedger>;
+  confirmContinuityLedgerVersion(ledgerId: string, versionId: string): Promise<ContinuityLedger>;
   saveProvider(input: SaveProviderInput): Promise<AIProviderConfig>;
   saveModel(input: SaveModelInput): Promise<AIModelConfig>;
   syncProviderModels(providerId: string): Promise<SyncProviderModelsResult>;
   testProvider(providerId: string): Promise<ProviderHealthResult>;
+  importScreenplayOutline(input: ImportScreenplayOutlineInput): Promise<ImportScreenplayOutlineResult>;
   generateScript(input: GenerateScriptInput): Promise<ScriptDocument>;
   generateScriptStream(input: GenerateScriptInput & { requestId: string }): Promise<ScriptDocument>;
   updateScript(input: UpdateScriptInput): Promise<ScriptDocument>;
+  deleteScript(scriptId: string): Promise<void>;
+  confirmScriptVersion(scriptId: string, versionId: string): Promise<ScriptDocument>;
   reviseScript(input: ReviseScriptInput & { requestId?: string }): Promise<ScriptDocument>;
   restoreScriptVersion(scriptId: string, versionId: string): Promise<ScriptDocument>;
+  previewScriptMerge(input: PreviewScriptMergeInput): Promise<ScriptMergePreview>;
+  applyScriptMerge(input: ApplyScriptMergeInput): Promise<ScriptDocument>;
   onScriptStreamEvent(listener: (event: ScriptStreamEvent) => void): () => void;
   generateStoryboard(input: GenerateStoryboardInput): Promise<StoryboardScene[]>;
   generateStoryboardStream(input: GenerateStoryboardInput & { requestId: string }): Promise<StoryboardScene[]>;
   updateStoryboardScene(input: UpdateStoryboardSceneInput): Promise<StoryboardScene>;
+  deleteStoryboardScene(sceneId: string): Promise<void>;
+  restoreStoryboardSceneVersion(sceneId: string, versionId: string): Promise<StoryboardScene>;
   onStoryboardStreamEvent(listener: (event: StoryboardStreamEvent) => void): () => void;
   importAssets(input: ImportAssetsInput): Promise<Asset[]>;
   createVideoJob(input: CreateVideoJobInput): Promise<VideoGenerationJob>;
   pollVideoJob(jobId: string): Promise<VideoGenerationJob>;
+  confirmVideoCandidate(input: ConfirmVideoCandidateInput): Promise<Timeline>;
+  addAssetToTimeline(input: AddAssetToTimelineInput): Promise<Timeline>;
+  updateTimelineClip(input: UpdateTimelineClipInput): Promise<Timeline>;
+  removeTimelineClip(input: RemoveTimelineClipInput): Promise<Timeline>;
   createExportJob(input: CreateExportJobInput): Promise<ExportJob>;
   getExportJob(jobId: string): Promise<ExportJob>;
+  createReviewComment(input: CreateReviewCommentInput): Promise<ReviewComment>;
+  resolveReviewComment(commentId: string, memberId?: string | null): Promise<ReviewComment>;
+  locateReviewComment(commentId: string): Promise<ReviewComment>;
   saveProjectSyncConfig(input: SaveProjectSyncConfigInput): Promise<ProjectSyncConfig>;
   addCollaborationMember(input: AddCollaborationMemberInput): Promise<CollaborationMember>;
   runProjectSync(projectId: string): Promise<ProjectSyncConfig>;

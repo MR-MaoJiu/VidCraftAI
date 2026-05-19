@@ -82,6 +82,15 @@ export const providerCatalog = {
     defaultBaseUrl: "https://open.bigmodel.cn/api/paas/v4",
     billingNotes: "按智谱开放平台模型调用规则计费；本应用只维护配置元数据，不推导账户余额。"
   },
+  deepseek: {
+    kind: "deepseek",
+    displayName: "DeepSeek",
+    officialUrl: "https://www.deepseek.com/",
+    consoleUrl: "https://platform.deepseek.com/api_keys",
+    pricingUrl: "https://api-docs.deepseek.com/quick_start/pricing",
+    defaultBaseUrl: "https://api.deepseek.com",
+    billingNotes: "按 DeepSeek 官方 API 用量规则计费；额度、充值和账单以 DeepSeek 平台控制台为准。"
+  },
   volcengine: {
     kind: "volcengine",
     displayName: "火山方舟",

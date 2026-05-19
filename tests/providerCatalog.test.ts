@@ -22,6 +22,7 @@ describe("AI 厂商元数据目录", () => {
     expect(providerCatalog.openai.defaultBaseUrl).toBe("https://api.openai.com/v1");
     expect(providerCatalog.tongyi.defaultBaseUrl).toBe("https://dashscope.aliyuncs.com/compatible-mode/v1");
     expect(providerCatalog.zhipu.defaultBaseUrl).toBe("https://open.bigmodel.cn/api/paas/v4");
+    expect(providerCatalog.deepseek.defaultBaseUrl).toBe("https://api.deepseek.com");
     expect(providerKindMetadataList).toHaveLength(Object.keys(providerCatalog).length);
   });
 

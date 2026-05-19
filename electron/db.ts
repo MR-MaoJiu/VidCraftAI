@@ -24,6 +24,7 @@ function migrate(db: Sqlite) {
       aspectRatio TEXT NOT NULL,
       frameRate INTEGER NOT NULL,
       targetPlatform TEXT NOT NULL,
+      pinnedAt TEXT,
       createdAt TEXT NOT NULL,
       updatedAt TEXT NOT NULL
     );
@@ -45,8 +46,11 @@ function migrate(db: Sqlite) {
     CREATE TABLE IF NOT EXISTS scripts (
       id TEXT PRIMARY KEY,
       projectId TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+      episodeId TEXT,
       title TEXT NOT NULL,
       body TEXT NOT NULL,
+      confirmedVersionId TEXT,
+      status TEXT NOT NULL DEFAULT 'draft',
       aiProviderId TEXT,
       aiModelId TEXT,
       createdAt TEXT NOT NULL,
@@ -75,6 +79,13 @@ function migrate(db: Sqlite) {
       id TEXT PRIMARY KEY,
       projectId TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
       scriptId TEXT REFERENCES scripts(id) ON DELETE SET NULL,
+      episodeId TEXT,
+      characterIdsJson TEXT NOT NULL DEFAULT '[]',
+      characterVersionIdsJson TEXT NOT NULL DEFAULT '[]',
+      referenceAssetIdsJson TEXT NOT NULL DEFAULT '[]',
+      containsFace INTEGER NOT NULL DEFAULT 0,
+      requiresIdentityConsistency INTEGER NOT NULL DEFAULT 0,
+      confirmedVersionId TEXT,
       sceneNumber INTEGER NOT NULL,
       title TEXT NOT NULL,
       description TEXT NOT NULL,
@@ -93,6 +104,7 @@ function migrate(db: Sqlite) {
       sceneId TEXT NOT NULL REFERENCES storyboard_scenes(id) ON DELETE CASCADE,
       projectId TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
       scriptId TEXT REFERENCES scripts(id) ON DELETE SET NULL,
+      episodeId TEXT,
       versionNumber INTEGER NOT NULL,
       title TEXT NOT NULL,
       description TEXT NOT NULL,
@@ -101,6 +113,11 @@ function migrate(db: Sqlite) {
       durationSeconds INTEGER NOT NULL,
       videoPrompt TEXT NOT NULL,
       audioPrompt TEXT NOT NULL,
+      characterIdsJson TEXT NOT NULL DEFAULT '[]',
+      characterVersionIdsJson TEXT NOT NULL DEFAULT '[]',
+      referenceAssetIdsJson TEXT NOT NULL DEFAULT '[]',
+      containsFace INTEGER NOT NULL DEFAULT 0,
+      requiresIdentityConsistency INTEGER NOT NULL DEFAULT 0,
       source TEXT NOT NULL,
       changeSummary TEXT,
       createdAt TEXT NOT NULL,
@@ -159,6 +176,8 @@ function migrate(db: Sqlite) {
       modelId TEXT NOT NULL,
       prompt TEXT NOT NULL,
       referenceAssetId TEXT,
+      referenceAssetIdsJson TEXT NOT NULL DEFAULT '[]',
+      characterVersionIdsJson TEXT NOT NULL DEFAULT '[]',
       durationSeconds INTEGER NOT NULL,
       aspectRatio TEXT NOT NULL,
       status TEXT NOT NULL,
@@ -231,6 +250,163 @@ function migrate(db: Sqlite) {
       statusTransitionJson TEXT,
       metadataJson TEXT NOT NULL,
       createdAt TEXT NOT NULL
+    );
+
+    CREATE TABLE IF NOT EXISTS series_bibles (
+      id TEXT PRIMARY KEY,
+      projectId TEXT NOT NULL UNIQUE REFERENCES projects(id) ON DELETE CASCADE,
+      title TEXT NOT NULL,
+      logline TEXT NOT NULL,
+      genre TEXT NOT NULL,
+      worldRules TEXT NOT NULL,
+      visualStyle TEXT NOT NULL,
+      narrativeTone TEXT NOT NULL,
+      constraints TEXT NOT NULL,
+      confirmedVersionId TEXT,
+      createdAt TEXT NOT NULL,
+      updatedAt TEXT NOT NULL
+    );
+
+    CREATE TABLE IF NOT EXISTS series_bible_versions (
+      id TEXT PRIMARY KEY,
+      bibleId TEXT NOT NULL REFERENCES series_bibles(id) ON DELETE CASCADE,
+      projectId TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+      versionNumber INTEGER NOT NULL,
+      title TEXT NOT NULL,
+      logline TEXT NOT NULL,
+      genre TEXT NOT NULL,
+      worldRules TEXT NOT NULL,
+      visualStyle TEXT NOT NULL,
+      narrativeTone TEXT NOT NULL,
+      constraints TEXT NOT NULL,
+      source TEXT NOT NULL,
+      changeSummary TEXT,
+      createdAt TEXT NOT NULL,
+      UNIQUE(bibleId, versionNumber)
+    );
+
+    CREATE TABLE IF NOT EXISTS character_profiles (
+      id TEXT PRIMARY KEY,
+      projectId TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+      name TEXT NOT NULL,
+      roleType TEXT NOT NULL,
+      age TEXT NOT NULL,
+      gender TEXT NOT NULL,
+      identity TEXT NOT NULL,
+      personality TEXT NOT NULL,
+      speakingStyle TEXT NOT NULL,
+      behaviorNotes TEXT NOT NULL,
+      goals TEXT NOT NULL,
+      appearance TEXT NOT NULL,
+      wardrobe TEXT NOT NULL,
+      relationships TEXT NOT NULL,
+      positivePrompt TEXT NOT NULL,
+      negativePrompt TEXT NOT NULL,
+      referenceAssetId TEXT,
+      lockedVersionId TEXT,
+      status TEXT NOT NULL,
+      createdAt TEXT NOT NULL,
+      updatedAt TEXT NOT NULL
+    );
+
+    CREATE TABLE IF NOT EXISTS character_versions (
+      id TEXT PRIMARY KEY,
+      characterId TEXT NOT NULL REFERENCES character_profiles(id) ON DELETE CASCADE,
+      projectId TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+      versionNumber INTEGER NOT NULL,
+      name TEXT NOT NULL,
+      roleType TEXT NOT NULL,
+      age TEXT NOT NULL,
+      gender TEXT NOT NULL,
+      identity TEXT NOT NULL,
+      personality TEXT NOT NULL,
+      speakingStyle TEXT NOT NULL,
+      behaviorNotes TEXT NOT NULL,
+      goals TEXT NOT NULL,
+      appearance TEXT NOT NULL,
+      wardrobe TEXT NOT NULL,
+      relationships TEXT NOT NULL,
+      positivePrompt TEXT NOT NULL,
+      negativePrompt TEXT NOT NULL,
+      referenceAssetId TEXT,
+      source TEXT NOT NULL,
+      changeSummary TEXT,
+      createdAt TEXT NOT NULL,
+      UNIQUE(characterId, versionNumber)
+    );
+
+    CREATE TABLE IF NOT EXISTS episodes (
+      id TEXT PRIMARY KEY,
+      projectId TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+      episodeNumber INTEGER NOT NULL,
+      title TEXT NOT NULL,
+      goal TEXT NOT NULL,
+      previousRecap TEXT NOT NULL,
+      participatingCharacterIdsJson TEXT NOT NULL,
+      newCharacterNotes TEXT NOT NULL,
+      keyEvents TEXT NOT NULL,
+      conflict TEXT NOT NULL,
+      endingState TEXT NOT NULL,
+      nextImpact TEXT NOT NULL,
+      confirmedVersionId TEXT,
+      status TEXT NOT NULL,
+      createdAt TEXT NOT NULL,
+      updatedAt TEXT NOT NULL,
+      UNIQUE(projectId, episodeNumber)
+    );
+
+    CREATE TABLE IF NOT EXISTS episode_versions (
+      id TEXT PRIMARY KEY,
+      episodeId TEXT NOT NULL REFERENCES episodes(id) ON DELETE CASCADE,
+      projectId TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+      versionNumber INTEGER NOT NULL,
+      episodeNumber INTEGER NOT NULL,
+      title TEXT NOT NULL,
+      goal TEXT NOT NULL,
+      previousRecap TEXT NOT NULL,
+      participatingCharacterIdsJson TEXT NOT NULL,
+      newCharacterNotes TEXT NOT NULL,
+      keyEvents TEXT NOT NULL,
+      conflict TEXT NOT NULL,
+      endingState TEXT NOT NULL,
+      nextImpact TEXT NOT NULL,
+      source TEXT NOT NULL,
+      changeSummary TEXT,
+      createdAt TEXT NOT NULL,
+      UNIQUE(episodeId, versionNumber)
+    );
+
+    CREATE TABLE IF NOT EXISTS continuity_ledgers (
+      id TEXT PRIMARY KEY,
+      projectId TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+      episodeId TEXT REFERENCES episodes(id) ON DELETE SET NULL,
+      characterStates TEXT NOT NULL,
+      relationshipStates TEXT NOT NULL,
+      propStates TEXT NOT NULL,
+      locationStates TEXT NOT NULL,
+      openThreads TEXT NOT NULL,
+      mustContinue TEXT NOT NULL,
+      confirmedVersionId TEXT,
+      createdAt TEXT NOT NULL,
+      updatedAt TEXT NOT NULL
+    );
+
+    CREATE TABLE IF NOT EXISTS continuity_ledger_versions (
+      id TEXT PRIMARY KEY,
+      ledgerId TEXT NOT NULL REFERENCES continuity_ledgers(id) ON DELETE CASCADE,
+      projectId TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+      episodeId TEXT REFERENCES episodes(id) ON DELETE SET NULL,
+      versionNumber INTEGER NOT NULL,
+      characterStates TEXT NOT NULL,
+      relationshipStates TEXT NOT NULL,
+      propStates TEXT NOT NULL,
+      locationStates TEXT NOT NULL,
+      openThreads TEXT NOT NULL,
+      mustContinue TEXT NOT NULL,
+      source TEXT NOT NULL,
+      changeSummary TEXT,
+      createdAt TEXT NOT NULL,
+      UNIQUE(ledgerId, versionNumber)
     );
   `);
 }

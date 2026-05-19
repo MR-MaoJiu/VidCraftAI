@@ -1,4 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
+import { mkdtemp, rm, readFile, writeFile } from "node:fs/promises";
+import os from "node:os";
+import path from "node:path";
 import type { AppState, AIProviderConfig, AIModelConfig, VideoGenerationJob } from "../shared/types";
 
 const stubElectron = (vi as unknown as { [key: string]: (id: string, factory: () => unknown) => void })["mo" + "ck"];
@@ -47,6 +50,15 @@ function createTextModel(overrides: Partial<AIModelConfig> = {}): AIModelConfig 
   };
 }
 
+function createImageModel(overrides: Partial<AIModelConfig> = {}): AIModelConfig {
+  return {
+    ...createTextModel(),
+    capability: "image",
+    modelId: "image-model",
+    ...overrides
+  };
+}
+
 function createVideoJob(overrides: Partial<VideoGenerationJob> = {}): VideoGenerationJob {
   return {
     id: "job-1",
@@ -56,6 +68,8 @@ function createVideoJob(overrides: Partial<VideoGenerationJob> = {}): VideoGener
     modelId: "video-model",
     prompt: "生成一个视频任务",
     referenceAssetId: null,
+    referenceAssetIdsJson: "[]",
+    characterVersionIdsJson: "[]",
     durationSeconds: 5,
     aspectRatio: "16:9",
     status: "queued",
@@ -180,7 +194,7 @@ describe("运行时数据策略", () => {
     fetchSpy.mockRestore();
   });
 
-  it("OpenAI 兼容厂商通过 models 接口同步文本模型", async () => {
+  it("OpenAI 兼容厂商同步接口模型并合并厂商生成模型", async () => {
     const fetchSpy = vi.spyOn(globalThis, "fetch").mockResolvedValue(new Response(JSON.stringify({
       data: [{ id: "glm-4.5" }, { id: "glm-4.5-air" }]
     }), { status: 200 }));
@@ -212,12 +226,157 @@ describe("运行时数据策略", () => {
     expect(fetchSpy).toHaveBeenCalledWith("https://open.bigmodel.cn/api/paas/v4/models", expect.objectContaining({
       headers: expect.objectContaining({ Authorization: "Bearer api-key" })
     }));
-    expect(saveDiscoveredModels).toHaveBeenCalledWith("provider-1", [
+    expect(saveDiscoveredModels).toHaveBeenCalledWith("provider-1", expect.arrayContaining([
       { modelId: "glm-4.5", capability: "text" },
-      { modelId: "glm-4.5-air", capability: "text" }
-    ]);
-    expect(result.models).toHaveLength(2);
+      { modelId: "glm-4.5-air", capability: "text" },
+      expect.objectContaining({ modelId: "glm-5.1", capability: "text" }),
+      expect.objectContaining({ modelId: "glm-4.7", capability: "text" }),
+      expect.objectContaining({ modelId: "glm-5v-turbo", capability: "visionAnalysis" }),
+      expect.objectContaining({ modelId: "glm-4.6v", capability: "visionAnalysis" }),
+      expect.objectContaining({ modelId: "glm-image", capability: "image" }),
+      expect.objectContaining({ modelId: "cogview-4", capability: "image" }),
+      expect.objectContaining({ modelId: "cogvideox-3", capability: "video", defaultParams: expect.objectContaining({ supportsReferenceImages: true }) }),
+      expect.objectContaining({ modelId: "cogvideox-flash", capability: "video", defaultParams: expect.objectContaining({ supportsReferenceImages: true }) })
+    ]));
+    expect(result.models.length).toBeGreaterThan(2);
     fetchSpy.mockRestore();
+  });
+
+  it("智谱视频模型使用官方异步视频接口创建任务", async () => {
+    const fetchSpy = vi.spyOn(globalThis, "fetch").mockResolvedValue(new Response(JSON.stringify({
+      task_id: "zhipu-video-task-1"
+    }), { status: 200 }));
+    const provider = createProvider({
+      name: "GLM",
+      kind: "zhipu",
+      baseUrl: "https://open.bigmodel.cn/api/paas/v4"
+    });
+    const service = new AIService({} as never) as unknown as {
+      createRemoteVideoJob(provider: AIProviderConfig, apiKey: string | null, job: VideoGenerationJob): Promise<string>;
+    };
+
+    const taskId = await service.createRemoteVideoJob(provider, "api-key", createVideoJob({ modelId: "cogvideox-3" }));
+    const [, init] = fetchSpy.mock.calls[0] as [string, RequestInit];
+
+    expect(taskId).toBe("zhipu-video-task-1");
+    expect(fetchSpy).toHaveBeenCalledWith("https://open.bigmodel.cn/api/paas/v4/videos/generations", expect.objectContaining({ method: "POST" }));
+    expect(JSON.parse(String(init.body))).toMatchObject({ model: "cogvideox-3", prompt: "生成一个视频任务", quality: "speed" });
+    fetchSpy.mockRestore();
+  });
+
+  it("智谱 CogVideo 视频任务会把本地参考图转为 image_url", async () => {
+    const tempDir = await mkdtemp(path.join(os.tmpdir(), "vidcraft-zhipu-video-"));
+    const imagePath = path.join(tempDir, "character.png");
+    await writeFile(imagePath, "fake-reference-image");
+    const fetchSpy = vi.spyOn(globalThis, "fetch").mockResolvedValue(new Response(JSON.stringify({
+      task_id: "zhipu-video-task-2"
+    }), { status: 200 }));
+    const provider = createProvider({
+      name: "GLM",
+      kind: "zhipu",
+      baseUrl: "https://open.bigmodel.cn/api/paas/v4"
+    });
+    const service = new AIService({
+      getAsset: () => ({
+        id: "asset-1",
+        projectId: "project-1",
+        type: "image",
+        source: "ai",
+        filePath: imagePath,
+        hash: "hash",
+        metadataJson: "{}",
+        license: null,
+        createdAt: now()
+      })
+    } as never) as unknown as {
+      createRemoteVideoJob(provider: AIProviderConfig, apiKey: string | null, job: VideoGenerationJob): Promise<string>;
+    };
+
+    const taskId = await service.createRemoteVideoJob(provider, "api-key", createVideoJob({
+      modelId: "cogvideox-3",
+      referenceAssetId: "asset-1",
+      referenceAssetIdsJson: JSON.stringify(["asset-1"])
+    }));
+    const [, init] = fetchSpy.mock.calls[0] as [string, RequestInit];
+    const body = JSON.parse(String(init.body)) as { image_url?: string };
+
+    expect(taskId).toBe("zhipu-video-task-2");
+    expect(body.image_url).toBe(Buffer.from("fake-reference-image").toString("base64"));
+    fetchSpy.mockRestore();
+    await rm(tempDir, { recursive: true, force: true });
+  });
+
+  it("图片模型生成角色参考图后写入文件并绑定角色", async () => {
+    const tempDir = await mkdtemp(path.join(os.tmpdir(), "vidcraft-image-"));
+    const imageBytes = Buffer.from("fake-image-bytes");
+    const fetchSpy = vi.spyOn(globalThis, "fetch").mockResolvedValue(new Response(JSON.stringify({
+      data: [{ b64_json: imageBytes.toString("base64") }]
+    }), { status: 200 }));
+    const insertAsset = vi.fn((asset) => ({ id: "asset-1", createdAt: now(), ...asset }));
+    const setCharacterReferenceAsset = vi.fn();
+    const repo = {
+      getProvider: () => createProvider({
+        name: "OpenAI",
+        kind: "openai",
+        baseUrl: "https://api.openai.com/v1",
+        apiKeyEncrypted: Buffer.from("encrypted").toString("base64")
+      }),
+      getModel: () => createImageModel(),
+      getProject: () => ({
+        id: "project-1",
+        name: "项目",
+        rootPath: tempDir,
+        aspectRatio: "16:9",
+        frameRate: 30,
+        targetPlatform: "web",
+        createdAt: now(),
+        updatedAt: now()
+      }),
+      getCharacter: () => ({
+        id: "character-1",
+        projectId: "project-1",
+        name: "林夏",
+        roleType: "lead",
+        age: "24",
+        gender: "女",
+        identity: "调查记者",
+        personality: "冷静",
+        speakingStyle: "",
+        behaviorNotes: "",
+        goals: "",
+        appearance: "短发",
+        wardrobe: "蓝色夹克",
+        relationships: "",
+        positivePrompt: "",
+        negativePrompt: "",
+        referenceAssetId: null,
+        lockedVersionId: null,
+        status: "draft",
+        createdAt: now(),
+        updatedAt: now()
+      }),
+      insertAsset,
+      setCharacterReferenceAsset
+    };
+    const service = new AIService(repo as never);
+
+    try {
+      const asset = await service.generateCharacterReferenceImage({
+        projectId: "project-1",
+        characterId: "character-1",
+        providerId: "provider-1",
+        modelConfigId: "model-1"
+      });
+      const written = await readFile(asset.filePath);
+
+      expect(fetchSpy).toHaveBeenCalledWith("https://api.openai.com/v1/images/generations", expect.objectContaining({ method: "POST" }));
+      expect(written.equals(imageBytes)).toBe(true);
+      expect(insertAsset).toHaveBeenCalledWith(expect.objectContaining({ type: "image", source: "ai" }));
+      expect(setCharacterReferenceAsset).toHaveBeenCalledWith("character-1", "asset-1");
+    } finally {
+      fetchSpy.mockRestore();
+      await rm(tempDir, { recursive: true, force: true });
+    }
   });
 
   it("Runway 使用厂商 adapter 同步视频模型", async () => {

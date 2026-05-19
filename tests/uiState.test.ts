@@ -12,9 +12,18 @@ function workspace(overrides: Partial<ProjectWorkspace> = {}): ProjectWorkspace 
       aspectRatio: "16:9",
       frameRate: 30,
       targetPlatform: "视频号",
+      pinnedAt: null,
       createdAt: now,
       updatedAt: now
     },
+    seriesBible: null,
+    seriesBibleVersions: [],
+    characters: [],
+    characterVersions: [],
+    episodes: [],
+    episodeVersions: [],
+    continuityLedgers: [],
+    continuityLedgerVersions: [],
     briefs: [],
     scripts: [],
     scriptVersions: [],
@@ -43,10 +52,10 @@ describe("时间线与审核 UI 状态", () => {
     expect(state.comments).toHaveLength(0);
   });
 
-  it("使用说明页签描述应用级工作流", () => {
-    const workflowSteps = ["创建项目", "配置 AI", "策划脚本", "生成分镜视频", "导入素材", "导出任务"];
+  it("使用说明弹窗描述完整上手教程", () => {
+    const tutorialSections = ["配置 AI", "创建项目", "建立创作资产", "生成脚本", "分镜与视频", "剪辑导出", "排障检查"];
 
-    expect(workflowSteps).toEqual(["创建项目", "配置 AI", "策划脚本", "生成分镜视频", "导入素材", "导出任务"]);
+    expect(tutorialSections).toEqual(["配置 AI", "创建项目", "建立创作资产", "生成脚本", "分镜与视频", "剪辑导出", "排障检查"]);
     expect(workspace().assets).toHaveLength(0);
     expect(workspace().exportJobs).toHaveLength(0);
   });
@@ -103,17 +112,24 @@ describe("时间线与审核 UI 状态", () => {
     const callableApis: Array<keyof VidCraftApi> = [
       "getAppState",
       "chooseDirectory",
+      "chooseFiles",
+      "chooseScreenplayFile",
       "createProject",
       "importProject",
+      "setProjectPinned",
+      "deleteProject",
       "getProjectWorkspace",
       "saveProvider",
       "saveModel",
       "testProvider",
+      "importScreenplayOutline",
       "generateScript",
       "generateScriptStream",
       "updateScript",
       "reviseScript",
       "restoreScriptVersion",
+      "previewScriptMerge",
+      "applyScriptMerge",
       "onScriptStreamEvent",
       "generateStoryboard",
       "generateStoryboardStream",
@@ -122,6 +138,9 @@ describe("时间线与审核 UI 状态", () => {
       "importAssets",
       "createVideoJob",
       "pollVideoJob",
+      "addAssetToTimeline",
+      "updateTimelineClip",
+      "removeTimelineClip",
       "createExportJob",
       "getExportJob",
       "saveProjectSyncConfig",
@@ -130,8 +149,15 @@ describe("时间线与审核 UI 状态", () => {
     ];
 
     expect(callableApis).toContain("importAssets");
+    expect(callableApis).toContain("chooseScreenplayFile");
+    expect(callableApis).toContain("importScreenplayOutline");
     expect(callableApis).toContain("importProject");
+    expect(callableApis).toContain("setProjectPinned");
+    expect(callableApis).toContain("deleteProject");
     expect(callableApis).toContain("createExportJob");
+    expect(callableApis).toContain("previewScriptMerge");
+    expect(callableApis).toContain("applyScriptMerge");
+    expect(callableApis).toContain("addAssetToTimeline");
     expect(callableApis).toContain("saveProjectSyncConfig");
     expect(callableApis).toContain("addCollaborationMember");
     expect(callableApis).toContain("runProjectSync");

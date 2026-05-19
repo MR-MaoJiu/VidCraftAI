@@ -1,5 +1,5 @@
 import Database from "better-sqlite3";
-import { mkdtemp, rm } from "node:fs/promises";
+import { access, mkdtemp, rm } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
@@ -38,7 +38,7 @@ describe("云同步与多人协作仓储", () => {
     expect(workspace.collaborationEvents).toHaveLength(0);
   });
 
-  it("保存同步配置和协作者时只写入真实本地协作数据", () => {
+  it("保存同步配置和协作者时只写入本地协作数据", () => {
     const project = repo.createProject({
       name: "team-demo",
       rootPath: tempDir,
@@ -86,6 +86,60 @@ describe("云同步与多人协作仓储", () => {
     expect(workspace.collaborationEvents.map((event) => event.action)).toContain("projectImported");
   });
 
+  it("项目置顶后会优先出现在项目列表顶部", () => {
+    const first = repo.createProject({
+      name: "first-project",
+      rootPath: tempDir,
+      aspectRatio: "16:9",
+      frameRate: 30,
+      targetPlatform: "web"
+    });
+    const second = repo.createProject({
+      name: "second-project",
+      rootPath: tempDir,
+      aspectRatio: "16:9",
+      frameRate: 30,
+      targetPlatform: "web"
+    });
+
+    const pinned = repo.setProjectPinned(first.id, true);
+    const projects = repo.getProjects();
+
+    expect(pinned.pinnedAt).toBeTruthy();
+    expect(projects[0].id).toBe(first.id);
+    expect(projects.map((project) => project.id)).toContain(second.id);
+  });
+
+  it("删除项目记录时保留本地项目目录", async () => {
+    const project = repo.createProject({
+      name: "keep-files-demo",
+      rootPath: tempDir,
+      aspectRatio: "16:9",
+      frameRate: 30,
+      targetPlatform: "web"
+    });
+
+    repo.deleteProject({ projectId: project.id });
+
+    expect(repo.getProjects()).toHaveLength(0);
+    await expect(access(project.rootPath)).resolves.toBeUndefined();
+  });
+
+  it("删除并清空文件时会移除本地项目目录", async () => {
+    const project = repo.createProject({
+      name: "delete-files-demo",
+      rootPath: tempDir,
+      aspectRatio: "16:9",
+      frameRate: 30,
+      targetPlatform: "web"
+    });
+
+    repo.deleteProject({ projectId: project.id, deleteFiles: true });
+
+    expect(repo.getProjects()).toHaveLength(0);
+    await expect(access(project.rootPath)).rejects.toThrow();
+  });
+
   it("旧审核评论表会补齐后续流转兼容字段", () => {
     const columns = new Set((db.prepare("PRAGMA table_info(review_comments)").all() as Array<{ name: string }>).map((column) => column.name));
 
@@ -123,6 +177,47 @@ describe("云同步与多人协作仓储", () => {
     expect(workspaceAfterRestore.scriptVersions[0].source).toBe("restore");
   });
 
+  it("脚本版本支持三方合并预览并应用为 merge 版本", () => {
+    const project = repo.createProject({
+      name: "script-merge-demo",
+      rootPath: tempDir,
+      aspectRatio: "16:9",
+      frameRate: 30,
+      targetPlatform: "web"
+    });
+    const script = repo.insertScript(project.id, "标题", "A\nB\nC", "provider-1", "model-1");
+    repo.updateScript({ scriptId: script.id, title: "本地标题", body: "A\nB local\nC", changeSummary: "本地修改。" });
+    const localVersion = repo.getProjectWorkspace(project.id).scriptVersions[0];
+    const baseVersion = repo.getProjectWorkspace(project.id).scriptVersions.find((version) => version.versionNumber === 1)!;
+    repo.restoreScriptVersion(script.id, baseVersion.id);
+    repo.updateScript({ scriptId: script.id, title: "远端标题", body: "A\nB remote\nC", changeSummary: "远端修改。" });
+    const remoteVersion = repo.getProjectWorkspace(project.id).scriptVersions[0];
+
+    const preview = repo.previewScriptMerge({
+      scriptId: script.id,
+      baseVersionId: baseVersion.id,
+      localVersionId: localVersion.id,
+      remoteVersionId: remoteVersion.id
+    });
+
+    expect(preview.hasConflicts).toBe(true);
+    expect(preview.mergedBody).toContain("<<<<<<< LOCAL");
+
+    repo.applyScriptMerge({
+      scriptId: script.id,
+      baseVersionId: baseVersion.id,
+      localVersionId: localVersion.id,
+      remoteVersionId: remoteVersion.id,
+      mergedTitle: "合并标题",
+      mergedBody: "A\nB merged\nC",
+      changeSummary: "处理冲突后合并。"
+    });
+    const afterMerge = repo.getProjectWorkspace(project.id);
+
+    expect(afterMerge.scripts[0].body).toBe("A\nB merged\nC");
+    expect(afterMerge.scriptVersions[0].source).toBe("merge");
+  });
+
   it("分镜生成和手动修改都会创建版本记录", () => {
     const project = repo.createProject({
       name: "storyboard-version-demo",
@@ -158,6 +253,292 @@ describe("云同步与多人协作仓储", () => {
     expect(workspace.sceneVersions.map((version) => version.source).sort()).toEqual(["generated", "manual"]);
     expect(workspace.scenes[0].title).toBe("开场强化");
     expect(workspace.collaborationEvents.map((event) => event.action)).toContain("storyboardSceneUpdated");
+  });
+
+  it("分镜版本可以恢复且会追加 restore 版本", () => {
+    const project = repo.createProject({
+      name: "storyboard-restore-demo",
+      rootPath: tempDir,
+      aspectRatio: "16:9",
+      frameRate: 30,
+      targetPlatform: "web"
+    });
+    const script = repo.insertScript(project.id, "脚本", "正文", "provider-1", "model-1");
+    const [scene] = repo.insertScenes(project.id, script.id, [{
+      sceneNumber: 1,
+      title: "初版",
+      description: "人物进入画面。",
+      shotType: "中景",
+      cameraMove: "推镜",
+      durationSeconds: 5,
+      videoPrompt: "opening",
+      audioPrompt: ""
+    }]);
+    repo.updateStoryboardScene({
+      sceneId: scene.id,
+      title: "修改版",
+      description: "人物快速进入画面。",
+      shotType: "近景",
+      cameraMove: "快速推镜",
+      durationSeconds: 4,
+      videoPrompt: "fast opening",
+      audioPrompt: ""
+    });
+    const firstVersion = repo.getProjectWorkspace(project.id).sceneVersions.find((version) => version.sceneId === scene.id && version.versionNumber === 1)!;
+
+    const restored = repo.restoreStoryboardSceneVersion(scene.id, firstVersion.id);
+    const versions = repo.getProjectWorkspace(project.id).sceneVersions.filter((version) => version.sceneId === scene.id);
+
+    expect(restored.title).toBe("初版");
+    expect(versions[0].source).toBe("restore");
+    expect(versions).toHaveLength(3);
+  });
+
+  it("审核评论可以创建、定位和解决并写入协作事件", () => {
+    const project = repo.createProject({
+      name: "review-demo",
+      rootPath: tempDir,
+      aspectRatio: "16:9",
+      frameRate: 30,
+      targetPlatform: "web"
+    });
+    const timeline = db.prepare("SELECT id FROM timelines WHERE projectId = ?").get(project.id) as { id: string };
+    const comment = repo.createReviewComment({
+      projectId: project.id,
+      targetType: "timeline",
+      targetId: timeline.id,
+      body: "这里节奏需要收紧。",
+      locator: { time: 12 }
+    });
+    repo.locateReviewComment(comment.id);
+    const resolved = repo.resolveReviewComment(comment.id);
+    const actions = repo.getProjectWorkspace(project.id).collaborationEvents.map((event) => event.action);
+
+    expect(comment.status).toBe("open");
+    expect(comment.locatorJson).toContain("12");
+    expect(resolved.status).toBe("resolved");
+    expect(actions).toEqual(expect.arrayContaining(["reviewCommentCreated", "reviewCommentLocated", "reviewCommentResolved"]));
+  });
+
+  it("角色参考图锁定后会写入角色版本并允许含人脸镜头创建视频任务", () => {
+    const project = repo.createProject({
+      name: "character-lock-demo",
+      rootPath: tempDir,
+      aspectRatio: "16:9",
+      frameRate: 30,
+      targetPlatform: "web"
+    });
+    const asset = repo.insertAsset({
+      projectId: project.id,
+      type: "image",
+      source: "local",
+      filePath: path.join(tempDir, "face.png"),
+      hash: "hash-face",
+      metadataJson: "{}",
+      license: "角色参考图"
+    });
+    const character = repo.saveCharacter({
+      projectId: project.id,
+      name: "林夏",
+      roleType: "lead",
+      age: "24",
+      gender: "女",
+      identity: "调查记者",
+      personality: "冷静",
+      speakingStyle: "短句",
+      behaviorNotes: "",
+      goals: "查明真相",
+      appearance: "短发",
+      wardrobe: "蓝色夹克",
+      relationships: "",
+      positivePrompt: "short black hair",
+      negativePrompt: ""
+    });
+    const withReference = repo.setCharacterReferenceAsset(character.id, asset.id);
+    const locked = repo.lockCharacter(withReference.id);
+    const script = repo.insertScript(project.id, "脚本", "正文", "provider-1", "model-1");
+    const [scene] = repo.insertScenes(project.id, script.id, [{
+      sceneNumber: 1,
+      title: "正脸",
+      description: "林夏看向镜头。",
+      shotType: "近景",
+      cameraMove: "固定",
+      durationSeconds: 5,
+      videoPrompt: "locked face shot",
+      audioPrompt: "",
+      characterIds: [locked.id],
+      containsFace: true,
+      requiresIdentityConsistency: true
+    }]);
+    const job = repo.createVideoJob({
+      projectId: project.id,
+      sceneId: scene.id,
+      providerId: "provider-1",
+      modelId: "video-model",
+      prompt: scene.videoPrompt,
+      durationSeconds: scene.durationSeconds,
+      aspectRatio: project.aspectRatio
+    });
+
+    expect(locked.status).toBe("locked");
+    expect(job.referenceAssetId).toBe(asset.id);
+    expect(JSON.parse(job.characterVersionIdsJson)).toContain(locked.lockedVersionId);
+  });
+
+  it("未锁定角色不能创建需要人脸一致性的镜头视频任务", () => {
+    const project = repo.createProject({
+      name: "character-block-demo",
+      rootPath: tempDir,
+      aspectRatio: "16:9",
+      frameRate: 30,
+      targetPlatform: "web"
+    });
+    const character = repo.saveCharacter({
+      projectId: project.id,
+      name: "陈默",
+      roleType: "supporting",
+      age: "",
+      gender: "",
+      identity: "线人",
+      personality: "",
+      speakingStyle: "",
+      behaviorNotes: "",
+      goals: "",
+      appearance: "",
+      wardrobe: "",
+      relationships: "",
+      positivePrompt: "",
+      negativePrompt: ""
+    });
+    const script = repo.insertScript(project.id, "脚本", "正文", "provider-1", "model-1");
+    const [scene] = repo.insertScenes(project.id, script.id, [{
+      sceneNumber: 1,
+      title: "正脸",
+      description: "陈默出现。",
+      shotType: "近景",
+      cameraMove: "固定",
+      durationSeconds: 5,
+      videoPrompt: "face shot",
+      audioPrompt: "",
+      characterIds: [character.id],
+      containsFace: true,
+      requiresIdentityConsistency: true
+    }]);
+
+    expect(() => repo.createVideoJob({
+      projectId: project.id,
+      sceneId: scene.id,
+      providerId: "provider-1",
+      modelId: "video-model",
+      prompt: scene.videoPrompt,
+      durationSeconds: scene.durationSeconds,
+      aspectRatio: project.aspectRatio
+    })).toThrow("尚未锁定参考图");
+  });
+
+  it("成功视频候选有输出素材后可以确认进入时间线", () => {
+    const project = repo.createProject({
+      name: "timeline-candidate-demo",
+      rootPath: tempDir,
+      aspectRatio: "16:9",
+      frameRate: 30,
+      targetPlatform: "web"
+    });
+    const timeline = db.prepare("SELECT * FROM timelines WHERE projectId = ?").get(project.id) as { id: string };
+    const script = repo.insertScript(project.id, "脚本", "正文", "provider-1", "model-1");
+    const [scene] = repo.insertScenes(project.id, script.id, [{
+      sceneNumber: 1,
+      title: "开场",
+      description: "城市夜景。",
+      shotType: "远景",
+      cameraMove: "横移",
+      durationSeconds: 5,
+      videoPrompt: "city night",
+      audioPrompt: ""
+    }]);
+    const asset = repo.insertAsset({
+      projectId: project.id,
+      type: "video",
+      source: "ai",
+      filePath: path.join(tempDir, "clip.mp4"),
+      hash: "hash-video",
+      metadataJson: "{}",
+      license: "AI 生成视频"
+    });
+    const job = repo.updateVideoJob({
+      ...repo.createVideoJob({
+        projectId: project.id,
+        sceneId: scene.id,
+        providerId: "provider-1",
+        modelId: "video-model",
+        prompt: scene.videoPrompt,
+        durationSeconds: scene.durationSeconds,
+        aspectRatio: project.aspectRatio
+      }),
+      status: "succeeded",
+      outputAssetId: asset.id
+    });
+
+    const updatedTimeline = repo.confirmVideoCandidate({
+      projectId: project.id,
+      jobId: job.id,
+      timelineId: timeline.id
+    });
+    const tracks = JSON.parse(updatedTimeline.tracksJson) as Array<{ clips: Array<{ videoJobId: string; assetId: string }> }>;
+
+    expect(tracks[0].clips[0].videoJobId).toBe(job.id);
+    expect(tracks[0].clips[0].assetId).toBe(asset.id);
+  });
+
+  it("素材可以加入时间线并支持裁切排序和删除", () => {
+    const project = repo.createProject({
+      name: "timeline-edit-demo",
+      rootPath: tempDir,
+      aspectRatio: "16:9",
+      frameRate: 30,
+      targetPlatform: "web"
+    });
+    const timeline = db.prepare("SELECT * FROM timelines WHERE projectId = ?").get(project.id) as { id: string };
+    const asset = repo.insertAsset({
+      projectId: project.id,
+      type: "video",
+      source: "local",
+      filePath: path.join(tempDir, "local-clip.mp4"),
+      hash: "hash-local-video",
+      metadataJson: "{}",
+      license: null
+    });
+
+    const withClip = repo.addAssetToTimeline({
+      projectId: project.id,
+      timelineId: timeline.id,
+      assetId: asset.id,
+      startSeconds: 12,
+      durationSeconds: 4
+    });
+    const addedTracks = JSON.parse(withClip.tracksJson) as Array<{ clips: Array<{ id: string; assetId: string; startSeconds: number; durationSeconds: number }> }>;
+    const clipId = addedTracks[0].clips[0].id;
+
+    const edited = repo.updateTimelineClip({
+      projectId: project.id,
+      timelineId: timeline.id,
+      clipId,
+      startSeconds: 2,
+      durationSeconds: 3,
+      inSeconds: 1,
+      outSeconds: 4,
+      transition: "fade"
+    });
+    const editedTracks = JSON.parse(edited.tracksJson) as Array<{ clips: Array<{ id: string; startSeconds: number; durationSeconds: number; inSeconds: number; outSeconds: number; transition: string }> }>;
+
+    expect(editedTracks[0].clips[0]).toMatchObject({ startSeconds: 2, durationSeconds: 3, inSeconds: 1, outSeconds: 4, transition: "fade" });
+
+    const removed = repo.removeTimelineClip({ projectId: project.id, timelineId: timeline.id, clipId });
+    const removedTracks = JSON.parse(removed.tracksJson) as Array<{ clips: unknown[] }>;
+    const actions = repo.getProjectWorkspace(project.id).collaborationEvents.map((event) => event.action);
+
+    expect(removedTracks[0].clips).toHaveLength(0);
+    expect(actions.filter((action) => action === "timelineUpdated")).toHaveLength(3);
   });
 });
 

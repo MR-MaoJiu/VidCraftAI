@@ -10,6 +10,7 @@ describe("ProviderKind 国内厂商扩展", () => {
       "tongyi",
       "hunyuan",
       "zhipu",
+      "deepseek",
       "volcengine"
     ] satisfies ProviderKind[];
 
@@ -19,6 +20,7 @@ describe("ProviderKind 国内厂商扩展", () => {
       "tongyi",
       "hunyuan",
       "zhipu",
+      "deepseek",
       "volcengine"
     ]));
   });
@@ -34,6 +36,7 @@ describe("ProviderKind 国内厂商扩展", () => {
       "tongyi",
       "hunyuan",
       "zhipu",
+      "deepseek",
       "volcengine",
       "local",
       "custom"
