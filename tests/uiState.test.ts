@@ -121,6 +121,7 @@ describe("时间线与审核 UI 状态", () => {
       "getProjectWorkspace",
       "saveProvider",
       "saveModel",
+      "deleteModel",
       "testProvider",
       "importScreenplayOutline",
       "generateScript",
@@ -136,6 +137,7 @@ describe("时间线与审核 UI 状态", () => {
       "updateStoryboardScene",
       "onStoryboardStreamEvent",
       "importAssets",
+      "deleteAsset",
       "createVideoJob",
       "pollVideoJob",
       "addAssetToTimeline",
@@ -149,6 +151,7 @@ describe("时间线与审核 UI 状态", () => {
     ];
 
     expect(callableApis).toContain("importAssets");
+    expect(callableApis).toContain("deleteAsset");
     expect(callableApis).toContain("chooseScreenplayFile");
     expect(callableApis).toContain("importScreenplayOutline");
     expect(callableApis).toContain("importProject");

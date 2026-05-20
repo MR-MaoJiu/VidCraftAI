@@ -490,6 +490,177 @@ describe("云同步与多人协作仓储", () => {
     expect(tracks[0].clips[0].assetId).toBe(asset.id);
   });
 
+  it("根据分镜创建视频任务时会补充相邻镜头连续性上下文", () => {
+    const project = repo.createProject({
+      name: "video-continuity-demo",
+      rootPath: tempDir,
+      aspectRatio: "16:9",
+      frameRate: 30,
+      targetPlatform: "web"
+    });
+    repo.saveSeriesBible({
+      projectId: project.id,
+      title: "连续性测试",
+      logline: "同一场戏连续推进。",
+      genre: "短剧",
+      worldRules: "",
+      visualStyle: "冷色夜景，手持纪实质感",
+      narrativeTone: "紧张克制",
+      constraints: "角色服装和室内灯光不能跳变"
+    });
+    const script = repo.insertScript(project.id, "脚本", "正文", "provider-1", "model-1");
+    const [, middle] = repo.insertScenes(project.id, script.id, [{
+      sceneNumber: 1,
+      title: "推门进入",
+      description: "林夏推开仓库铁门，冷光从门缝切入。",
+      shotType: "中景",
+      cameraMove: "缓慢推进",
+      durationSeconds: 5,
+      videoPrompt: "first shot",
+      audioPrompt: ""
+    }, {
+      sceneNumber: 2,
+      title: "查看证据",
+      description: "林夏蹲下查看地上的旧照片。",
+      shotType: "近景",
+      cameraMove: "轻微下摇",
+      durationSeconds: 6,
+      videoPrompt: "middle shot",
+      audioPrompt: ""
+    }, {
+      sceneNumber: 3,
+      title: "抬头警觉",
+      description: "林夏听见脚步声后抬头看向走廊。",
+      shotType: "特写",
+      cameraMove: "固定",
+      durationSeconds: 4,
+      videoPrompt: "next shot",
+      audioPrompt: ""
+    }]);
+
+    const job = repo.createVideoJob({
+      projectId: project.id,
+      sceneId: middle.id,
+      providerId: "provider-1",
+      modelId: "video-model",
+      prompt: middle.videoPrompt,
+      durationSeconds: middle.durationSeconds,
+      aspectRatio: project.aspectRatio
+    });
+
+    expect(job.prompt).toContain("middle shot");
+    expect(job.prompt).toContain("上一镜头结束状态：推门进入");
+    expect(job.prompt).toContain("当前镜头目标：查看证据");
+    expect(job.prompt).toContain("下一镜头衔接方向：抬头警觉");
+    expect(job.prompt).toContain("统一视觉规则：冷色夜景，手持纪实质感");
+    expect(job.prompt).toContain("不要突然改变角色身份、服装颜色、发型、地点布局");
+  });
+
+  it("生成视频会按集数、脚本和分镜顺序自动插入主时间线", () => {
+    const project = repo.createProject({
+      name: "ordered-video-timeline-demo",
+      rootPath: tempDir,
+      aspectRatio: "16:9",
+      frameRate: 30,
+      targetPlatform: "web"
+    });
+    const episodeTwo = repo.saveEpisode({
+      projectId: project.id,
+      episodeNumber: 2,
+      title: "第二集",
+      goal: "",
+      previousRecap: "",
+      participatingCharacterIds: [],
+      newCharacterNotes: "",
+      keyEvents: "",
+      conflict: "",
+      endingState: "",
+      nextImpact: ""
+    });
+    const episodeOne = repo.saveEpisode({
+      projectId: project.id,
+      episodeNumber: 1,
+      title: "第一集",
+      goal: "",
+      previousRecap: "",
+      participatingCharacterIds: [],
+      newCharacterNotes: "",
+      keyEvents: "",
+      conflict: "",
+      endingState: "",
+      nextImpact: ""
+    });
+    const scriptTwo = repo.insertScript(project.id, "第二集脚本", "正文", "provider-1", "model-1", episodeTwo.id);
+    const scriptOne = repo.insertScript(project.id, "第一集脚本", "正文", "provider-1", "model-1", episodeOne.id);
+    const [sceneTwoOne] = repo.insertScenes(project.id, scriptTwo.id, [{
+      sceneNumber: 1,
+      title: "第二集第一镜",
+      description: "后续剧情。",
+      shotType: "中景",
+      cameraMove: "固定",
+      durationSeconds: 7,
+      videoPrompt: "episode two scene one",
+      audioPrompt: ""
+    }]);
+    const [sceneOneOne, sceneOneTwo] = repo.insertScenes(project.id, scriptOne.id, [{
+      sceneNumber: 1,
+      title: "第一集第一镜",
+      description: "开场。",
+      shotType: "远景",
+      cameraMove: "推进",
+      durationSeconds: 5,
+      videoPrompt: "episode one scene one",
+      audioPrompt: ""
+    }, {
+      sceneNumber: 2,
+      title: "第一集第二镜",
+      description: "承接。",
+      shotType: "近景",
+      cameraMove: "横移",
+      durationSeconds: 6,
+      videoPrompt: "episode one scene two",
+      audioPrompt: ""
+    }]);
+
+    const createSucceededJob = (sceneId: string, fileName: string) => {
+      const asset = repo.insertAsset({
+        projectId: project.id,
+        type: "video",
+        source: "ai",
+        filePath: path.join(tempDir, fileName),
+        hash: `hash-${fileName}`,
+        metadataJson: "{}",
+        license: "AI 生成视频"
+      });
+      return repo.updateVideoJob({
+        ...repo.createVideoJob({
+          projectId: project.id,
+          sceneId,
+          providerId: "provider-1",
+          modelId: "video-model",
+          prompt: fileName,
+          durationSeconds: sceneId === sceneTwoOne.id ? 7 : sceneId === sceneOneTwo.id ? 6 : 5,
+          aspectRatio: project.aspectRatio
+        }),
+        status: "succeeded",
+        outputAssetId: asset.id
+      });
+    };
+
+    const jobTwoOne = createSucceededJob(sceneTwoOne.id, "episode-2-scene-1.mp4");
+    const jobOneTwo = createSucceededJob(sceneOneTwo.id, "episode-1-scene-2.mp4");
+    const jobOneOne = createSucceededJob(sceneOneOne.id, "episode-1-scene-1.mp4");
+
+    repo.placeVideoJobOnPrimaryTimeline(jobTwoOne.id);
+    repo.placeVideoJobOnPrimaryTimeline(jobOneTwo.id);
+    const updatedTimeline = repo.placeVideoJobOnPrimaryTimeline(jobOneOne.id);
+    const tracks = JSON.parse(updatedTimeline?.tracksJson ?? "[]") as Array<{ clips: Array<{ videoJobId: string; title: string; startSeconds: number; durationSeconds: number }> }>;
+
+    expect(tracks[0].clips.map((clip) => clip.videoJobId)).toEqual([jobOneOne.id, jobOneTwo.id, jobTwoOne.id]);
+    expect(tracks[0].clips.map((clip) => clip.title)).toEqual(["第一集第一镜", "第一集第二镜", "第二集第一镜"]);
+    expect(tracks[0].clips.map((clip) => clip.startSeconds)).toEqual([0, 5, 11]);
+  });
+
   it("素材可以加入时间线并支持裁切排序和删除", () => {
     const project = repo.createProject({
       name: "timeline-edit-demo",
@@ -539,6 +710,86 @@ describe("云同步与多人协作仓储", () => {
 
     expect(removedTracks[0].clips).toHaveLength(0);
     expect(actions.filter((action) => action === "timelineUpdated")).toHaveLength(3);
+  });
+
+  it("时间线轨道快照可以恢复用于撤销和恢复", () => {
+    const project = repo.createProject({
+      name: "timeline-history-demo",
+      rootPath: tempDir,
+      aspectRatio: "16:9",
+      frameRate: 30,
+      targetPlatform: "web"
+    });
+    const timeline = db.prepare("SELECT * FROM timelines WHERE projectId = ?").get(project.id) as { id: string };
+    const asset = repo.insertAsset({
+      projectId: project.id,
+      type: "video",
+      source: "local",
+      filePath: path.join(tempDir, "history-clip.mp4"),
+      hash: "hash-history-video",
+      metadataJson: "{}",
+      license: null
+    });
+    const withClip = repo.addAssetToTimeline({
+      projectId: project.id,
+      timelineId: timeline.id,
+      assetId: asset.id,
+      startSeconds: 3,
+      durationSeconds: 4
+    });
+    const snapshot = withClip.tracksJson;
+    const addedTracks = JSON.parse(snapshot) as Array<{ clips: Array<{ id: string }> }>;
+    const clipId = addedTracks[0].clips[0].id;
+
+    repo.removeTimelineClip({ projectId: project.id, timelineId: timeline.id, clipId });
+    const restored = repo.restoreTimelineTracks({
+      projectId: project.id,
+      timelineId: timeline.id,
+      tracksJson: snapshot,
+      summary: "撤销删除片段。"
+    });
+    const restoredTracks = JSON.parse(restored.tracksJson) as Array<{ clips: Array<{ id: string; assetId: string; startSeconds: number }> }>;
+
+    expect(restoredTracks[0].clips).toHaveLength(1);
+    expect(restoredTracks[0].clips[0]).toMatchObject({ id: clipId, assetId: asset.id, startSeconds: 3 });
+  });
+
+  it("删除素材时会移除素材库记录并清理时间线引用", () => {
+    const project = repo.createProject({
+      name: "asset-delete-demo",
+      rootPath: tempDir,
+      aspectRatio: "16:9",
+      frameRate: 30,
+      targetPlatform: "web"
+    });
+    const timeline = db.prepare("SELECT * FROM timelines WHERE projectId = ?").get(project.id) as { id: string };
+    const asset = repo.insertAsset({
+      projectId: project.id,
+      type: "video",
+      source: "local",
+      filePath: path.join(tempDir, "delete-me.mp4"),
+      hash: "hash-delete-me",
+      metadataJson: "{}",
+      license: null
+    });
+    const withClip = repo.addAssetToTimeline({
+      projectId: project.id,
+      timelineId: timeline.id,
+      assetId: asset.id,
+      startSeconds: 0,
+      durationSeconds: 5
+    });
+    const beforeTracks = JSON.parse(withClip.tracksJson) as Array<{ clips: Array<{ assetId: string }> }>;
+    expect(beforeTracks[0].clips[0].assetId).toBe(asset.id);
+
+    repo.deleteAsset(project.id, asset.id);
+    const workspace = repo.getProjectWorkspace(project.id);
+    const updatedTimeline = workspace.timelines.find((item) => item.id === timeline.id);
+    const afterTracks = JSON.parse(updatedTimeline?.tracksJson ?? "[]") as Array<{ clips: unknown[] }>;
+
+    expect(workspace.assets).toHaveLength(0);
+    expect(afterTracks[0].clips).toHaveLength(0);
+    expect(workspace.collaborationEvents.map((event) => event.action)).toContain("assetDeleted");
   });
 });
 

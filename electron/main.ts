@@ -3,7 +3,7 @@ import type { OpenDialogOptions } from "electron";
 import path from "node:path";
 import { randomUUID } from "node:crypto";
 import { fileURLToPath } from "node:url";
-import { readFile } from "node:fs/promises";
+import { readFile, stat } from "node:fs/promises";
 import { IPC_CHANNELS } from "../shared/ipc";
 import type { AddCollaborationMemberInput, ConfirmVideoCandidateInput, CreateExportJobInput, CreateReviewCommentInput, CreateVideoJobInput, DeleteProjectInput, GenerateCharacterReferenceImageInput, GenerateContinuityLedgerInput, GenerateScriptInput, GenerateStoryboardInput, ImportAssetsInput, ImportProjectInput, ImportScreenplayOutlineInput, ReviseCharacterInput, ReviseEpisodeInput, ReviseScriptInput, ReviseSeriesBibleInput, SaveCharacterInput, SaveContinuityLedgerInput, SaveEpisodeInput, SaveProjectSyncConfigInput, ScriptStreamEvent, StoryboardStreamEvent, UpdateScriptInput, UpdateStoryboardSceneInput, UpsertSeriesBibleInput } from "../shared/types";
 import { AIService } from "./ai";
@@ -18,6 +18,8 @@ let repo: Repository;
 let ai: AIService;
 let media: MediaService;
 let sync: SyncService;
+
+const appIconPath = path.join(process.cwd(), "assets", "app-icon.png");
 
 protocol.registerSchemesAsPrivileged([{
   scheme: "vidcraft-asset",
@@ -35,6 +37,7 @@ function createWindow() {
     minWidth: 1120,
     minHeight: 760,
     title: "VidCraftAI",
+    icon: appIconPath,
     webPreferences: {
       preload: path.join(__dirname, "../preload/preload.mjs"),
       contextIsolation: true,
@@ -51,6 +54,7 @@ function createWindow() {
 }
 
 app.whenReady().then(() => {
+  if (process.platform === "darwin" && app.dock) app.dock.setIcon(appIconPath);
   repo = new Repository(openDatabase());
   ai = new AIService(repo);
   media = new MediaService(repo);
@@ -78,10 +82,43 @@ function registerAssetProtocol() {
       const assetId = decodeURIComponent(url.pathname.replace(/^\/+/, ""));
       if (!assetId || url.hostname !== "preview") return new Response("Not Found", { status: 404 });
       const asset = repo.getAsset(assetId);
+      const mimeType = mimeTypeForAssetPath(asset.filePath);
+      const range = request.headers.get("range");
+      if (range?.startsWith("bytes=") && mimeType.startsWith("video/")) {
+        const fileStat = await stat(asset.filePath);
+        const match = /^bytes=(\d*)-(\d*)$/.exec(range);
+        if (match) {
+          const start = match[1] ? Number(match[1]) : 0;
+          const end = match[2] ? Math.min(Number(match[2]), fileStat.size - 1) : fileStat.size - 1;
+          if (Number.isFinite(start) && Number.isFinite(end) && start <= end && start < fileStat.size) {
+            const bytes = await readFile(asset.filePath);
+            const chunk = bytes.subarray(start, end + 1);
+            return new Response(chunk, {
+              status: 206,
+              headers: {
+                "Content-Type": mimeType,
+                "Content-Length": String(chunk.byteLength),
+                "Content-Range": `bytes ${start}-${end}/${fileStat.size}`,
+                "Accept-Ranges": "bytes",
+                "Cache-Control": "no-store"
+              }
+            });
+          }
+        }
+        return new Response("Requested Range Not Satisfiable", {
+          status: 416,
+          headers: {
+            "Content-Range": `bytes */${fileStat.size}`,
+            "Accept-Ranges": "bytes"
+          }
+        });
+      }
       const bytes = await readFile(asset.filePath);
       return new Response(bytes, {
         headers: {
-          "Content-Type": mimeTypeForAssetPath(asset.filePath),
+          "Content-Type": mimeType,
+          "Content-Length": String(bytes.byteLength),
+          "Accept-Ranges": mimeType.startsWith("video/") ? "bytes" : "none",
           "Cache-Control": "no-store"
         }
       });
@@ -209,6 +246,7 @@ function registerIpc() {
   ipcMain.handle(IPC_CHANNELS.confirmContinuityLedgerVersion, (_event, ledgerId: string, versionId: string) => repo.confirmContinuityLedgerVersion(ledgerId, versionId));
   ipcMain.handle(IPC_CHANNELS.saveProvider, (_event, input) => repo.saveProvider(input));
   ipcMain.handle(IPC_CHANNELS.saveModel, (_event, input) => repo.saveModel(input));
+  ipcMain.handle(IPC_CHANNELS.deleteModel, (_event, modelId: string) => repo.deleteModel(modelId));
   ipcMain.handle(IPC_CHANNELS.syncProviderModels, (_event, providerId) => ai.syncProviderModels(providerId));
   ipcMain.handle(IPC_CHANNELS.testProvider, (_event, providerId) => ai.testProvider(providerId));
   ipcMain.handle(IPC_CHANNELS.importScreenplayOutline, (_event, input: ImportScreenplayOutlineInput) => ai.importScreenplayOutline(input));
@@ -263,6 +301,7 @@ function registerIpc() {
   ipcMain.handle(IPC_CHANNELS.deleteStoryboardScene, (_event, sceneId: string) => repo.deleteStoryboardScene(sceneId));
   ipcMain.handle(IPC_CHANNELS.restoreStoryboardSceneVersion, (_event, sceneId: string, versionId: string) => repo.restoreStoryboardSceneVersion(sceneId, versionId));
   ipcMain.handle(IPC_CHANNELS.importAssets, (_event, input: ImportAssetsInput) => media.importAssets(input));
+  ipcMain.handle(IPC_CHANNELS.deleteAsset, (_event, projectId: string, assetId: string) => repo.deleteAsset(projectId, assetId));
   ipcMain.handle(IPC_CHANNELS.createVideoJob, async (_event, input: CreateVideoJobInput) => {
     const scene = repo.getScene(input.sceneId);
     const model = repo.getModel(input.modelConfigId);
@@ -271,7 +310,9 @@ function registerIpc() {
     }
     const provider = repo.getProvider(model.providerId);
     const modelParams = JSON.parse(model.defaultParamsJson || "{}") as { supportsReferenceImages?: boolean };
-    const supportsReferenceImages = modelParams.supportsReferenceImages || (provider.kind === "zhipu" && model.modelId.toLowerCase().includes("cogvideo"));
+    const supportsReferenceImages = modelParams.supportsReferenceImages
+      || (provider.kind === "zhipu" && model.modelId.toLowerCase().includes("cogvideo"))
+      || ((provider.kind === "jimeng" || provider.kind === "volcengine") && model.modelId.toLowerCase().includes("seedance"));
     if (scene.containsFace && scene.requiresIdentityConsistency && !supportsReferenceImages) {
       throw new Error("该镜头包含需要保持一致的人脸角色，请选择支持参考图的视频模型，并在模型默认参数中设置 supportsReferenceImages=true。");
     }
@@ -291,6 +332,7 @@ function registerIpc() {
   ipcMain.handle(IPC_CHANNELS.addAssetToTimeline, (_event, input) => repo.addAssetToTimeline(input));
   ipcMain.handle(IPC_CHANNELS.updateTimelineClip, (_event, input) => repo.updateTimelineClip(input));
   ipcMain.handle(IPC_CHANNELS.removeTimelineClip, (_event, input) => repo.removeTimelineClip(input));
+  ipcMain.handle(IPC_CHANNELS.restoreTimelineTracks, (_event, input) => repo.restoreTimelineTracks(input));
   ipcMain.handle(IPC_CHANNELS.createExportJob, (_event, input: CreateExportJobInput) => media.createExportJob(input));
   ipcMain.handle(IPC_CHANNELS.getExportJob, (_event, jobId) => repo.getExportJob(jobId));
   ipcMain.handle(IPC_CHANNELS.createReviewComment, (_event, input: CreateReviewCommentInput) => repo.createReviewComment(input));

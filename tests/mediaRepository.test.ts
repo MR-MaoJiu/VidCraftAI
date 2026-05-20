@@ -258,4 +258,218 @@ describe("素材导入与导出队列基础", () => {
     expect(args).toContain("libx264");
     expect(args).toContain("aac");
   });
+
+  it("时间线视频片段设置转场时会生成 FFmpeg xfade 滤镜", async () => {
+    const project = repo.createProject({
+      name: "transition-render-demo",
+      rootPath: tempDir,
+      aspectRatio: "16:9",
+      frameRate: 30,
+      targetPlatform: "web"
+    });
+    const ffmpegPath = path.join(tempDir, "ffmpeg-transition-test");
+    const argsLogPath = path.join(tempDir, "ffmpeg-transition-args.txt");
+    await writeFile(ffmpegPath, `#!/bin/sh\nprintf "%s\\n" "$@" > "${argsLogPath}"\nexit 0\n`);
+    await chmod(ffmpegPath, 0o755);
+    const firstPath = path.join(tempDir, "first.mp4");
+    const secondPath = path.join(tempDir, "second.mp4");
+    await writeFile(firstPath, "video-1");
+    await writeFile(secondPath, "video-2");
+    const firstAsset = repo.insertAsset({
+      projectId: project.id,
+      type: "video",
+      source: "local",
+      filePath: firstPath,
+      hash: "hash-first",
+      metadataJson: "{}",
+      license: null
+    });
+    const secondAsset = repo.insertAsset({
+      projectId: project.id,
+      type: "video",
+      source: "local",
+      filePath: secondPath,
+      hash: "hash-second",
+      metadataJson: "{}",
+      license: null
+    });
+    const timeline = db.prepare("SELECT * FROM timelines WHERE projectId = ?").get(project.id) as { id: string };
+    db.prepare("UPDATE timelines SET tracksJson = ? WHERE id = ?").run(JSON.stringify([
+      { type: "video", clips: [
+        { assetId: firstAsset.id, startSeconds: 0, durationSeconds: 5, inSeconds: 0, outSeconds: 5 },
+        { assetId: secondAsset.id, startSeconds: 5, durationSeconds: 5, inSeconds: 0, outSeconds: 5, transition: "wipeleft" }
+      ] }
+    ]), timeline.id);
+    const service = new MediaService(repo, { ffmpegPath });
+
+    const job = await service.createExportJob({
+      projectId: project.id,
+      timelineId: timeline.id,
+      outputPath: path.join(project.rootPath, "exports", "final.mp4")
+    });
+    const args = await readFile(argsLogPath, "utf8");
+
+    expect(job.status).toBe("succeeded");
+    expect(args).toContain("filter_complex");
+    expect(args).toContain("xfade=transition=wipeleft");
+  });
+
+  it("时间线前一个片段设置转场时也会在边界生成 FFmpeg xfade 滤镜", async () => {
+    const project = repo.createProject({
+      name: "outgoing-transition-render-demo",
+      rootPath: tempDir,
+      aspectRatio: "16:9",
+      frameRate: 30,
+      targetPlatform: "web"
+    });
+    const ffmpegPath = path.join(tempDir, "ffmpeg-outgoing-transition-test");
+    const argsLogPath = path.join(tempDir, "ffmpeg-outgoing-transition-args.txt");
+    await writeFile(ffmpegPath, `#!/bin/sh\nprintf "%s\\n" "$@" > "${argsLogPath}"\nexit 0\n`);
+    await chmod(ffmpegPath, 0o755);
+    const firstPath = path.join(tempDir, "first.mp4");
+    const secondPath = path.join(tempDir, "second.mp4");
+    await writeFile(firstPath, "video-1");
+    await writeFile(secondPath, "video-2");
+    const firstAsset = repo.insertAsset({
+      projectId: project.id,
+      type: "video",
+      source: "local",
+      filePath: firstPath,
+      hash: "hash-first",
+      metadataJson: "{}",
+      license: null
+    });
+    const secondAsset = repo.insertAsset({
+      projectId: project.id,
+      type: "video",
+      source: "local",
+      filePath: secondPath,
+      hash: "hash-second",
+      metadataJson: "{}",
+      license: null
+    });
+    const timeline = db.prepare("SELECT * FROM timelines WHERE projectId = ?").get(project.id) as { id: string };
+    db.prepare("UPDATE timelines SET tracksJson = ? WHERE id = ?").run(JSON.stringify([
+      { type: "video", clips: [
+        { assetId: firstAsset.id, startSeconds: 0, durationSeconds: 5, inSeconds: 0, outSeconds: 5, transition: "smoothleft" },
+        { assetId: secondAsset.id, startSeconds: 5, durationSeconds: 5, inSeconds: 0, outSeconds: 5 }
+      ] }
+    ]), timeline.id);
+    const service = new MediaService(repo, { ffmpegPath });
+
+    const job = await service.createExportJob({
+      projectId: project.id,
+      timelineId: timeline.id,
+      outputPath: path.join(project.rootPath, "exports", "final.mp4")
+    });
+    const args = await readFile(argsLogPath, "utf8");
+
+    expect(job.status).toBe("succeeded");
+    expect(args).toContain("xfade=transition=smoothleft");
+  });
+
+  it("时间线混合硬切和转场时只在设置转场的边界生成 xfade", async () => {
+    const project = repo.createProject({
+      name: "mixed-transition-render-demo",
+      rootPath: tempDir,
+      aspectRatio: "16:9",
+      frameRate: 30,
+      targetPlatform: "web"
+    });
+    const ffmpegPath = path.join(tempDir, "ffmpeg-mixed-transition-test");
+    const argsLogPath = path.join(tempDir, "ffmpeg-mixed-transition-args.txt");
+    await writeFile(ffmpegPath, `#!/bin/sh\nprintf "%s\\n" "$@" > "${argsLogPath}"\nexit 0\n`);
+    await chmod(ffmpegPath, 0o755);
+    const assetIds = [];
+    for (let index = 1; index <= 3; index += 1) {
+      const filePath = path.join(tempDir, `mixed-${index}.mp4`);
+      await writeFile(filePath, `video-${index}`);
+      assetIds.push(repo.insertAsset({
+        projectId: project.id,
+        type: "video",
+        source: "local",
+        filePath,
+        hash: `hash-${index}`,
+        metadataJson: "{}",
+        license: null
+      }).id);
+    }
+    const timeline = db.prepare("SELECT * FROM timelines WHERE projectId = ?").get(project.id) as { id: string };
+    db.prepare("UPDATE timelines SET tracksJson = ? WHERE id = ?").run(JSON.stringify([
+      { type: "video", clips: [
+        { assetId: assetIds[0], startSeconds: 0, durationSeconds: 5, inSeconds: 0, outSeconds: 5 },
+        { assetId: assetIds[1], startSeconds: 5, durationSeconds: 5, inSeconds: 0, outSeconds: 5, transition: "wipeleft" },
+        { assetId: assetIds[2], startSeconds: 10, durationSeconds: 5, inSeconds: 0, outSeconds: 5 }
+      ] }
+    ]), timeline.id);
+    const service = new MediaService(repo, { ffmpegPath });
+
+    const job = await service.createExportJob({
+      projectId: project.id,
+      timelineId: timeline.id,
+      outputPath: path.join(project.rootPath, "exports", "final.mp4")
+    });
+    const args = await readFile(argsLogPath, "utf8");
+
+    expect(job.status).toBe("succeeded");
+    expect(args).toContain("xfade=transition=wipeleft");
+    expect(args).not.toContain("xfade=transition=fade");
+    expect(args).toContain("concat=n=2:v=1:a=0");
+  });
+
+  it("时间线图片片段设置转场时会生成可导出的 FFmpeg xfade 滤镜", async () => {
+    const project = repo.createProject({
+      name: "image-transition-render-demo",
+      rootPath: tempDir,
+      aspectRatio: "16:9",
+      frameRate: 30,
+      targetPlatform: "web"
+    });
+    const ffmpegPath = path.join(tempDir, "ffmpeg-image-transition-test");
+    const argsLogPath = path.join(tempDir, "ffmpeg-image-transition-args.txt");
+    await writeFile(ffmpegPath, `#!/bin/sh\nprintf "%s\\n" "$@" > "${argsLogPath}"\nexit 0\n`);
+    await chmod(ffmpegPath, 0o755);
+    const firstPath = path.join(tempDir, "first.mp4");
+    const secondPath = path.join(tempDir, "second.png");
+    await writeFile(firstPath, "video-1");
+    await writeFile(secondPath, "image-2");
+    const firstAsset = repo.insertAsset({
+      projectId: project.id,
+      type: "video",
+      source: "local",
+      filePath: firstPath,
+      hash: "hash-first",
+      metadataJson: "{}",
+      license: null
+    });
+    const secondAsset = repo.insertAsset({
+      projectId: project.id,
+      type: "image",
+      source: "local",
+      filePath: secondPath,
+      hash: "hash-second",
+      metadataJson: "{}",
+      license: null
+    });
+    const timeline = db.prepare("SELECT * FROM timelines WHERE projectId = ?").get(project.id) as { id: string };
+    db.prepare("UPDATE timelines SET tracksJson = ? WHERE id = ?").run(JSON.stringify([
+      { type: "video", clips: [
+        { assetId: firstAsset.id, startSeconds: 0, durationSeconds: 5, inSeconds: 0, outSeconds: 5 },
+        { assetId: secondAsset.id, startSeconds: 5, durationSeconds: 3, inSeconds: 0, outSeconds: 3, transition: "fade" }
+      ] }
+    ]), timeline.id);
+    const service = new MediaService(repo, { ffmpegPath });
+
+    const job = await service.createExportJob({
+      projectId: project.id,
+      timelineId: timeline.id,
+      outputPath: path.join(project.rootPath, "exports", "final.mp4")
+    });
+    const args = await readFile(argsLogPath, "utf8");
+
+    expect(job.status).toBe("succeeded");
+    expect(args).toContain("-loop");
+    expect(args).toContain("scale=1280:720");
+    expect(args).toContain("xfade=transition=fade");
+  });
 });

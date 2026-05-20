@@ -17,10 +17,13 @@
   "dependencies": {
     "@vitejs/plugin-react": "^5.0.4",
     "better-sqlite3": "^12.4.1",
+    "dayjs": "^1.11.20",
     "electron": "^39.2.6",
     "electron-vite": "^4.0.1",
+    "interactjs": "^1.10.27",
     "lucide-react": "^0.561.0",
     "react": "^19.2.1",
+    "react-calendar-timeline": "^0.30.0-beta.4",
     "react-dom": "^19.2.1",
     "remotion": "^4.0.394",
     "zod": "^4.1.13"

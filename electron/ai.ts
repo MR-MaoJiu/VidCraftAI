@@ -40,39 +40,43 @@ const jsonHeaders = (apiKey: string | null) => ({
   ...(apiKey ? { Authorization: `Bearer ${apiKey}` } : {})
 });
 
+const falHeaders = (apiKey: string | null) => ({
+  "Content-Type": "application/json",
+  ...(apiKey ? { Authorization: `Key ${apiKey}` } : {})
+});
+
 const runwayHeaders = (apiKey: string | null) => ({
   ...jsonHeaders(apiKey),
   "X-Runway-Version": "2024-11-06"
 });
 
 const adapterModelCatalog: Partial<Record<AIProviderConfig["kind"], DiscoveredModelInput[]>> = {
-  runway: [
-    { modelId: "gen4_turbo", capability: "video", maxDurationSeconds: 10 },
-    { modelId: "gen4_aleph", capability: "video", maxDurationSeconds: 10 },
-    { modelId: "gen3a_turbo", capability: "video", maxDurationSeconds: 10 }
-  ],
   kling: [
-    { modelId: "kling-v2-1", capability: "video", maxDurationSeconds: 10 },
-    { modelId: "kling-v1-6", capability: "video", maxDurationSeconds: 10 },
+    { modelId: "kling-v2-5-turbo", capability: "video", maxDurationSeconds: 10, defaultParams: { mode: "std" } },
+    { modelId: "kling-v2-1", capability: "video", maxDurationSeconds: 10, defaultParams: { mode: "std" } },
+    { modelId: "kling-v1-6", capability: "video", maxDurationSeconds: 10, defaultParams: { mode: "std" } },
     { modelId: "kling-image", capability: "image" }
   ],
   jimeng: [
-    { modelId: "doubao-seedance-1-0-pro", capability: "video", maxDurationSeconds: 10 },
-    { modelId: "doubao-seedance-1-0-lite", capability: "video", maxDurationSeconds: 10 },
-    { modelId: "doubao-seedream-4-0", capability: "image" }
+    { modelId: "doubao-seedance-1-5-pro-251215", capability: "video", maxDurationSeconds: 10, defaultParams: { resolution: "1080p", watermark: false, supportsReferenceImages: true } },
+    { modelId: "doubao-seedance-1-0-pro-250528", capability: "video", maxDurationSeconds: 10, defaultParams: { resolution: "1080p", watermark: false, supportsReferenceImages: true } },
+    { modelId: "doubao-seedance-1-0-pro-fast-251015", capability: "video", maxDurationSeconds: 10, defaultParams: { resolution: "1080p", watermark: false, supportsReferenceImages: true } },
+    { modelId: "doubao-seedream-4-0", capability: "image", enabled: false }
   ],
   tongyi: [
     { modelId: "qwen-plus", capability: "text" },
     { modelId: "qwen-turbo", capability: "text" },
-    { modelId: "wan2.2-t2v-plus", capability: "video", maxDurationSeconds: 10 },
-    { modelId: "wan2.2-i2v-flash", capability: "video", maxDurationSeconds: 10 },
-    { modelId: "qwen-image", capability: "image" }
+    { modelId: "wan2.7-t2v-2026-04-25", capability: "video", maxDurationSeconds: 10, defaultParams: { prompt_extend: true } },
+    { modelId: "wan2.2-t2v-plus", capability: "video", maxDurationSeconds: 10, defaultParams: { prompt_extend: true } },
+    { modelId: "wan2.2-i2v-flash", capability: "video", maxDurationSeconds: 10, enabled: false },
+    { modelId: "qwen-image-2.0-pro", capability: "image", enabled: false },
+    { modelId: "qwen-image", capability: "image", enabled: false }
   ],
   hunyuan: [
     { modelId: "hunyuan-turbos-latest", capability: "text" },
     { modelId: "hunyuan-lite", capability: "text" },
-    { modelId: "hunyuan-video", capability: "video" },
-    { modelId: "hunyuan-image", capability: "image" }
+    { modelId: "hunyuan-video", capability: "video", enabled: false },
+    { modelId: "hunyuan-image", capability: "image", enabled: false }
   ],
   zhipu: [
     { modelId: "glm-5.1", capability: "text" },
@@ -123,8 +127,8 @@ const adapterModelCatalog: Partial<Record<AIProviderConfig["kind"], DiscoveredMo
   volcengine: [
     { modelId: "doubao-seed-1-6", capability: "text" },
     { modelId: "doubao-seed-1-6-thinking", capability: "text" },
-    { modelId: "doubao-seedance-1-0-pro", capability: "video", maxDurationSeconds: 10 },
-    { modelId: "doubao-seedream-4-0", capability: "image" }
+    { modelId: "doubao-seedance-1-0-pro", capability: "video", maxDurationSeconds: 10, enabled: false },
+    { modelId: "doubao-seedream-4-0", capability: "image", enabled: false }
   ],
   fal: [
     { modelId: "fal-ai/fast-sdxl", capability: "image" },
@@ -253,9 +257,11 @@ function extractRemoteJobId(data: unknown): string {
     task_id?: string;
     request_id?: string;
     data?: { id?: string; job_id?: string; task_id?: string; request_id?: string };
+    output?: { id?: string; job_id?: string; task_id?: string; request_id?: string };
   };
   const id = typed.id ?? typed.job_id ?? typed.task_id ?? typed.request_id
-    ?? typed.data?.id ?? typed.data?.job_id ?? typed.data?.task_id ?? typed.data?.request_id;
+    ?? typed.data?.id ?? typed.data?.job_id ?? typed.data?.task_id ?? typed.data?.request_id
+    ?? typed.output?.id ?? typed.output?.job_id ?? typed.output?.task_id ?? typed.output?.request_id;
   if (!id) throw new Error("视频服务未返回任务 ID。");
   return id;
 }
@@ -268,10 +274,11 @@ function extractRemoteStatus(data: unknown) {
     error?: unknown;
     message?: unknown;
     data?: { status?: string; state?: string; task_status?: string; error?: unknown; message?: unknown };
+    output?: { status?: string; state?: string; task_status?: string; error?: unknown; message?: unknown };
   };
   return {
-    status: typed.status ?? typed.state ?? typed.task_status ?? typed.data?.status ?? typed.data?.state ?? typed.data?.task_status,
-    error: typed.error ?? typed.message ?? typed.data?.error ?? typed.data?.message
+    status: typed.status ?? typed.state ?? typed.task_status ?? typed.data?.status ?? typed.data?.state ?? typed.data?.task_status ?? typed.output?.status ?? typed.output?.state ?? typed.output?.task_status,
+    error: typed.error ?? typed.message ?? typed.data?.error ?? typed.data?.message ?? typed.output?.error ?? typed.output?.message
   };
 }
 
@@ -281,7 +288,9 @@ function extractRemoteVideoOutputUrl(data: unknown): string | null {
     video?: { url?: string };
     video_result?: Array<{ url?: string; cover_image_url?: string }>;
     result?: { url?: string; video_url?: string };
-    data?: { output?: unknown; video?: { url?: string }; video_result?: Array<{ url?: string; cover_image_url?: string }>; result?: { url?: string; video_url?: string }; url?: string; video_url?: string };
+    task_result?: { videos?: Array<{ url?: string }> };
+    content?: { video_url?: string; url?: string };
+    data?: { output?: unknown; video?: { url?: string }; video_result?: Array<{ url?: string; cover_image_url?: string }>; result?: { url?: string; video_url?: string }; task_result?: { videos?: Array<{ url?: string }> }; content?: { video_url?: string; url?: string }; url?: string; video_url?: string };
     url?: string;
     video_url?: string;
   };
@@ -290,12 +299,18 @@ function extractRemoteVideoOutputUrl(data: unknown): string | null {
     typed.video_url,
     typed.video?.url,
     typed.video_result?.[0]?.url,
+    typed.task_result?.videos?.[0]?.url,
+    typed.content?.video_url,
+    typed.content?.url,
     typed.result?.url,
     typed.result?.video_url,
     typed.data?.url,
     typed.data?.video_url,
     typed.data?.video?.url,
     typed.data?.video_result?.[0]?.url,
+    typed.data?.task_result?.videos?.[0]?.url,
+    typed.data?.content?.video_url,
+    typed.data?.content?.url,
     typed.data?.result?.url,
     typed.data?.result?.video_url
   ];
@@ -307,6 +322,91 @@ function extractRemoteVideoOutputUrl(data: unknown): string | null {
     candidates.push(row.url, row.video_url);
   }
   return candidates.find((item): item is string => typeof item === "string" && /^https?:\/\//.test(item)) ?? null;
+}
+
+function runwayBaseUrl(provider: AIProviderConfig) {
+  return cleanBaseUrl(provider) || "https://api.dev.runwayml.com/v1";
+}
+
+function runwayRatio(aspectRatio: string) {
+  const normalized = aspectRatio.trim().replace("/", ":");
+  const ratioMap: Record<string, string> = {
+    "16:9": "1280:720",
+    "9:16": "720:1280",
+    "1:1": "960:960",
+    "4:3": "1104:832",
+    "3:4": "832:1104",
+    "21:9": "1584:672"
+  };
+  return ratioMap[normalized] ?? "1280:720";
+}
+
+function runwayDuration(durationSeconds: number) {
+  return durationSeconds > 5 ? 10 : 5;
+}
+
+function dashScopeNativeBaseUrl(provider: AIProviderConfig) {
+  const baseUrl = cleanBaseUrl(provider);
+  if (!baseUrl || baseUrl.includes("/compatible-mode/")) return "https://dashscope.aliyuncs.com/api/v1";
+  return baseUrl.replace(/\/compatible-mode\/v\d+$/, "/api/v1");
+}
+
+function videoSizeFromAspectRatio(aspectRatio: string) {
+  const normalized = aspectRatio.trim().replace("/", ":");
+  const sizeMap: Record<string, string> = {
+    "16:9": "1280*720",
+    "9:16": "720*1280",
+    "1:1": "960*960",
+    "4:3": "960*720",
+    "3:4": "720*960"
+  };
+  return sizeMap[normalized] ?? "1280*720";
+}
+
+function arkVideoRatio(aspectRatio: string) {
+  const normalized = aspectRatio.trim().replace("/", ":");
+  return new Set(["16:9", "9:16", "1:1", "4:3", "3:4"]).has(normalized) ? normalized : "16:9";
+}
+
+function arkVideoDuration(durationSeconds: number) {
+  return Math.min(10, Math.max(5, Math.round(durationSeconds)));
+}
+
+function klingAspectRatio(aspectRatio: string) {
+  const normalized = aspectRatio.trim().replace("/", ":");
+  return new Set(["16:9", "9:16", "1:1"]).has(normalized) ? normalized : "16:9";
+}
+
+function klingDuration(durationSeconds: number) {
+  return durationSeconds > 5 ? "10" : "5";
+}
+
+function runwayCapabilityFromSection(section: string, modelId: string): AICapability {
+  const normalizedSection = section.toLowerCase();
+  const normalizedModel = modelId.toLowerCase();
+  if (normalizedSection.includes("image")) return "image";
+  if (normalizedSection.includes("audio") || normalizedModel.startsWith("eleven_")) return "speech";
+  return "video";
+}
+
+function extractRunwayModelsFromMarkdown(source: string): DiscoveredModelInput[] {
+  const models: DiscoveredModelInput[] = [];
+  let section = "";
+  for (const line of source.split(/\r?\n/)) {
+    const heading = line.match(/^##\s+(.+)$/);
+    if (heading) {
+      section = heading[1].trim();
+      continue;
+    }
+    const match = line.match(/`([^`]+)`\s*\|/);
+    if (!match || /model name/i.test(line)) continue;
+    const modelId = match[1].trim();
+    models.push({
+      modelId,
+      capability: runwayCapabilityFromSection(section, modelId)
+    });
+  }
+  return models;
 }
 
 function extractModelIds(data: unknown): string[] {
@@ -352,6 +452,14 @@ function imageExtensionFromMime(mimeType: string | null | undefined) {
   if (mime.includes("webp")) return ".webp";
   if (mime.includes("gif")) return ".gif";
   return ".png";
+}
+
+function imageMimeTypeFromPath(filePath: string) {
+  const extension = path.extname(filePath).toLowerCase();
+  if (extension === ".jpg" || extension === ".jpeg") return "image/jpeg";
+  if (extension === ".webp") return "image/webp";
+  if (extension === ".gif") return "image/gif";
+  return "image/png";
 }
 
 function inferCapability(provider: AIProviderConfig, modelId: string): AICapability {
@@ -961,7 +1069,9 @@ export class AIService {
       }),
       license: "AI 生成视频"
     });
-    return this.repo.updateVideoJob({ ...job, outputAssetId: asset.id, errorLog: null });
+    const updated = this.repo.updateVideoJob({ ...job, outputAssetId: asset.id, errorLog: null });
+    this.repo.placeVideoJobOnPrimaryTimeline(updated.id);
+    return updated;
   }
 
   private ensureCapability(model: AIModelConfig, capability: string) {
@@ -986,7 +1096,7 @@ export class AIService {
       return { status: "ok", message: "Replicate 账号接口可访问。" };
     }
     if (provider.kind === "fal") {
-      await parseJsonResponse(await fetch(`${baseUrl || "https://queue.fal.run"}/fal-ai/fast-sdxl`, { method: "OPTIONS", headers: jsonHeaders(apiKey) }));
+      await parseJsonResponse(await fetch(`${baseUrl || "https://queue.fal.run"}/fal-ai/fast-sdxl`, { method: "OPTIONS", headers: falHeaders(apiKey) }));
       return { status: "ok", message: "fal.ai 队列入口可访问。" };
     }
     if (provider.kind === "runway") {
@@ -1003,7 +1113,19 @@ export class AIService {
 
   private async fetchProviderModels(provider: AIProviderConfig, apiKey: string | null): Promise<DiscoveredModelInput[]> {
     const baseUrl = cleanBaseUrl(provider);
-    if (provider.kind === "runway" || provider.kind === "fal" || provider.kind === "kling") return adapterModels(provider.kind);
+    if (provider.kind === "runway") {
+      try {
+        const response = await fetch("https://dev.runwayml.com/models", { headers: runwayHeaders(apiKey) });
+        if (!response.ok) throw new Error(`HTTP ${response.status}: ${await response.text()}`);
+        const models = extractRunwayModelsFromMarkdown(await response.text());
+        if (models.length === 0) throw new Error("官方模型页没有解析到模型表。");
+        return models;
+      } catch (error) {
+        const message = error instanceof Error ? error.message : String(error);
+        throw new Error(`Runway 模型同步失败，无法从 https://dev.runwayml.com/models 读取官方模型列表：${message}`);
+      }
+    }
+    if (provider.kind === "fal" || provider.kind === "kling") return adapterModels(provider.kind);
     if (provider.kind === "replicate") {
       const data = await parseJsonResponse(await fetch(`${baseUrl || "https://api.replicate.com/v1"}/models`, { headers: jsonHeaders(apiKey) }));
       return extractModelIds(data).map((modelId) => ({
@@ -1087,6 +1209,9 @@ export class AIService {
         body: JSON.stringify(body)
       }));
     } else if (isDomesticProvider(provider)) {
+      if (provider.kind === "deepseek" || provider.kind === "hunyuan" || provider.kind === "kling" || provider.kind === "jimeng") {
+        throw new Error(`${provider.name} 当前没有已接入的图片生成适配器，请选择 OpenAI 兼容图片接口、智谱、火山方舟、通义或 fal.ai。`);
+      }
       data = await parseJsonResponse(await fetch(`${requireBaseUrl(provider)}/images/generations`, {
         method: "POST",
         headers: jsonHeaders(apiKey),
@@ -1101,7 +1226,7 @@ export class AIService {
     } else if (provider.kind === "fal") {
       data = await parseJsonResponse(await fetch(`${baseUrl || "https://fal.run"}/${model.modelId}`, {
         method: "POST",
-        headers: jsonHeaders(apiKey),
+        headers: falHeaders(apiKey),
         body: JSON.stringify({ prompt, ...defaultParams })
       }));
     } else {
@@ -1209,15 +1334,66 @@ export class AIService {
     if (provider.kind === "fal") {
       const data = await parseJsonResponse(await fetch(`${baseUrl || "https://queue.fal.run"}/${job.modelId}`, {
         method: "POST",
-        headers: jsonHeaders(apiKey),
+        headers: falHeaders(apiKey),
         body: JSON.stringify(payload)
       })) as { request_id?: string };
       if (!data.request_id) throw new Error("fal.ai 未返回 request_id。");
       return data.request_id;
     }
     if (isDomesticProvider(provider)) {
+      if (provider.kind === "kling") {
+        const data = await parseJsonResponse(await fetch(`${requireBaseUrl(provider)}/videos/text2video`, {
+          method: "POST",
+          headers: jsonHeaders(apiKey),
+          body: JSON.stringify({
+            model_name: job.modelId,
+            prompt: job.prompt,
+            mode: "std",
+            aspect_ratio: klingAspectRatio(job.aspectRatio),
+            duration: klingDuration(job.durationSeconds)
+          })
+        }));
+        return extractRemoteJobId(data);
+      }
+      if (provider.kind === "tongyi" && job.modelId.startsWith("wan")) {
+        const data = await parseJsonResponse(await fetch(`${dashScopeNativeBaseUrl(provider)}/services/aigc/video-generation/video-synthesis`, {
+          method: "POST",
+          headers: {
+            ...jsonHeaders(apiKey),
+            "X-DashScope-Async": "enable"
+          },
+          body: JSON.stringify({
+            model: job.modelId,
+            input: { prompt: job.prompt },
+            parameters: {
+              size: videoSizeFromAspectRatio(job.aspectRatio),
+              prompt_extend: true
+            }
+          })
+        }));
+        return extractRemoteJobId(data);
+      }
+      if ((provider.kind === "jimeng" || provider.kind === "volcengine") && job.modelId.includes("seedance")) {
+        const referenceImage = await this.referenceImageUrlInput(job);
+        const data = await parseJsonResponse(await fetch(`${requireBaseUrl(provider)}/contents/generations/tasks`, {
+          method: "POST",
+          headers: jsonHeaders(apiKey),
+          body: JSON.stringify({
+            model: job.modelId,
+            content: [
+              { type: "text", text: job.prompt },
+              ...(referenceImage ? [{ type: "image_url", image_url: { url: referenceImage }, role: "first_frame" }] : [])
+            ],
+            ratio: arkVideoRatio(job.aspectRatio),
+            duration: arkVideoDuration(job.durationSeconds),
+            resolution: "1080p",
+            watermark: false
+          })
+        }));
+        return extractRemoteJobId(data);
+      }
       if (provider.kind === "zhipu") {
-        const imageUrl = await this.zhipuReferenceImageInput(job);
+        const imageUrl = await this.referenceImageInput(job, 2);
         const data = await parseJsonResponse(await fetch(`${requireBaseUrl(provider)}/videos/generations`, {
           method: "POST",
           headers: jsonHeaders(apiKey),
@@ -1230,6 +1406,9 @@ export class AIService {
         }));
         return extractRemoteJobId(data);
       }
+      if (provider.kind === "deepseek" || provider.kind === "hunyuan" || provider.kind === "jimeng" || provider.kind === "volcengine") {
+        throw new Error(`${provider.name} 当前没有已接入的视频生成适配器，请选择已实现视频端点的厂商。`);
+      }
       const data = await parseJsonResponse(await fetch(`${requireBaseUrl(provider)}/video/jobs`, {
         method: "POST",
         headers: jsonHeaders(apiKey),
@@ -1238,10 +1417,15 @@ export class AIService {
       return extractRemoteJobId(data);
     }
     if (provider.kind === "runway") {
-      const data = await parseJsonResponse(await fetch(`${baseUrl || "https://api.dev.runwayml.com/v1"}/video/jobs`, {
+      const data = await parseJsonResponse(await fetch(`${runwayBaseUrl(provider)}/text_to_video`, {
         method: "POST",
         headers: runwayHeaders(apiKey),
-        body: JSON.stringify(payload)
+        body: JSON.stringify({
+          model: job.modelId,
+          promptText: job.prompt,
+          ratio: runwayRatio(job.aspectRatio),
+          duration: runwayDuration(job.durationSeconds)
+        })
       })) as { id?: string };
       if (!data.id) throw new Error("Runway 未返回任务 ID。");
       return data.id;
@@ -1273,18 +1457,44 @@ export class AIService {
       return mapRemoteStatus(data.status, data.error, extractRemoteVideoOutputUrl(data));
     }
     if (provider.kind === "fal") {
-      const data = await parseJsonResponse(await fetch(`${baseUrl || "https://queue.fal.run"}/${job.modelId}/requests/${job.remoteJobId}/status`, {
-        headers: jsonHeaders(apiKey)
+      const statusData = await parseJsonResponse(await fetch(`${baseUrl || "https://queue.fal.run"}/${job.modelId}/requests/${job.remoteJobId}/status`, {
+        headers: falHeaders(apiKey)
       })) as { status?: string; error?: unknown };
-      return mapRemoteStatus(data.status, data.error, extractRemoteVideoOutputUrl(data));
+      const status = mapRemoteStatus(statusData.status, statusData.error, extractRemoteVideoOutputUrl(statusData));
+      if (status.status !== "succeeded" || status.outputUrl) return status;
+      const resultData = await parseJsonResponse(await fetch(`${baseUrl || "https://queue.fal.run"}/${job.modelId}/requests/${job.remoteJobId}`, {
+        headers: falHeaders(apiKey)
+      }));
+      return mapRemoteStatus("succeeded", null, extractRemoteVideoOutputUrl(resultData));
     }
     if (provider.kind === "runway") {
-      const data = await parseJsonResponse(await fetch(`${baseUrl || "https://api.dev.runwayml.com/v1"}/video/jobs/${job.remoteJobId}`, {
+      const data = await parseJsonResponse(await fetch(`${runwayBaseUrl(provider)}/tasks/${job.remoteJobId}`, {
         headers: runwayHeaders(apiKey)
       })) as { status?: string; error?: unknown };
       return mapRemoteStatus(data.status, data.error, extractRemoteVideoOutputUrl(data));
     }
     if (isDomesticProvider(provider)) {
+      if (provider.kind === "kling") {
+        const data = await parseJsonResponse(await fetch(`${requireBaseUrl(provider)}/videos/text2video/${job.remoteJobId}`, {
+          headers: jsonHeaders(apiKey)
+        }));
+        const result = extractRemoteStatus(data);
+        return mapRemoteStatus(result.status, result.error, extractRemoteVideoOutputUrl(data));
+      }
+      if (provider.kind === "tongyi" && job.modelId.startsWith("wan")) {
+        const data = await parseJsonResponse(await fetch(`${dashScopeNativeBaseUrl(provider)}/tasks/${job.remoteJobId}`, {
+          headers: jsonHeaders(apiKey)
+        }));
+        const result = extractRemoteStatus(data);
+        return mapRemoteStatus(result.status, result.error, extractRemoteVideoOutputUrl(data));
+      }
+      if ((provider.kind === "jimeng" || provider.kind === "volcengine") && job.modelId.includes("seedance")) {
+        const data = await parseJsonResponse(await fetch(`${requireBaseUrl(provider)}/contents/generations/tasks/${job.remoteJobId}`, {
+          headers: jsonHeaders(apiKey)
+        }));
+        const result = extractRemoteStatus(data);
+        return mapRemoteStatus(result.status, result.error, extractRemoteVideoOutputUrl(data));
+      }
       if (provider.kind === "zhipu") {
         const data = await parseJsonResponse(await fetch(`${requireBaseUrl(provider)}/async-result/${job.remoteJobId}`, {
           headers: jsonHeaders(apiKey)
@@ -1304,12 +1514,12 @@ export class AIService {
     return mapRemoteStatus(data.status, data.error, extractRemoteVideoOutputUrl(data));
   }
 
-  private async zhipuReferenceImageInput(job: VideoGenerationJob): Promise<string | string[] | null> {
+  private async referenceImageInput(job: VideoGenerationJob, limit: number): Promise<string | string[] | null> {
     const referenceAssetIds = JSON.parse(job.referenceAssetIdsJson || "[]") as unknown;
     if (!Array.isArray(referenceAssetIds) || referenceAssetIds.length === 0) return null;
     const encoded = await Promise.all(referenceAssetIds
       .filter((assetId): assetId is string => typeof assetId === "string")
-      .slice(0, 2)
+      .slice(0, limit)
       .map(async (assetId) => {
         const asset = this.repo.getAsset(assetId);
         const bytes = await readFile(asset.filePath);
@@ -1318,11 +1528,21 @@ export class AIService {
     if (encoded.length === 0) return null;
     return encoded.length === 1 ? encoded[0] : encoded;
   }
+
+  private async referenceImageUrlInput(job: VideoGenerationJob): Promise<string | null> {
+    const referenceAssetIds = JSON.parse(job.referenceAssetIdsJson || "[]") as unknown;
+    if (!Array.isArray(referenceAssetIds)) return null;
+    const assetId = referenceAssetIds.find((item): item is string => typeof item === "string");
+    if (!assetId) return null;
+    const asset = this.repo.getAsset(assetId);
+    const bytes = await readFile(asset.filePath);
+    return `data:${imageMimeTypeFromPath(asset.filePath)};base64,${bytes.toString("base64")}`;
+  }
 }
 
 function mapRemoteStatus(status: string | undefined, error: unknown, outputUrl?: string | null): Partial<VideoGenerationJob> & { outputUrl?: string } {
   const normalized = String(status ?? "").toLowerCase();
-  if (["succeeded", "completed", "complete", "success"].includes(normalized)) return { status: "succeeded", errorLog: null, ...(outputUrl ? { outputUrl } : {}) };
+  if (["succeeded", "succeed", "completed", "complete", "success"].includes(normalized)) return { status: "succeeded", errorLog: null, ...(outputUrl ? { outputUrl } : {}) };
   if (["failed", "error", "cancelled", "canceled"].includes(normalized)) {
     return { status: normalized.includes("cancel") ? "cancelled" : "failed", errorLog: error ? JSON.stringify(error) : "远程任务失败。" };
   }

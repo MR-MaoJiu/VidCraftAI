@@ -1,5 +1,7 @@
-import React, { useEffect, useMemo, useState } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
+import CalendarTimeline, { TimelineHeaders, SidebarHeader, DateHeader, TimelineMarkers, CustomMarker } from "react-calendar-timeline";
+import type { Id, TimelineGroupBase, TimelineItemBase } from "react-calendar-timeline";
 import {
   Archive,
   BookOpen,
@@ -17,21 +19,26 @@ import {
   Lock,
   MessageSquare,
   Loader2,
+  Pause,
   Pencil,
   Pin,
   Play,
   RefreshCw,
   RotateCcw,
   Save,
+  Scissors,
   Settings,
   Sparkles,
   Trash2,
+  Undo2,
   Upload,
   Users,
   Video,
-  X
+  X,
+  Redo2
 } from "lucide-react";
 import type {
+  AICapability,
   AIModelConfig,
   AIProviderConfig,
   AppState,
@@ -42,6 +49,7 @@ import type {
   ProviderKind,
   ReviewComment,
   SaveProviderInput,
+  SaveModelInput,
   ScriptDocument,
   ScriptStreamEvent,
   ScriptVersion,
@@ -49,14 +57,87 @@ import type {
   StoryboardStreamEvent,
   SyncStatus,
   Timeline,
+  TimelineTrackType,
   CharacterProfile,
   VidCraftApi,
   VideoGenerationJob
 } from "../shared/types";
 import { getProviderKindMetadata, providerCatalog } from "../shared/providerCatalog";
+import { normalizeTimelineTransition, timelineTransitionDurationSeconds, timelineTransitionLabel, timelineTransitions } from "../shared/timelineTransitions";
+import "react-calendar-timeline/dist/style.css";
 import "./styles.css";
 
 const providerKinds: ProviderKind[] = Object.keys(providerCatalog) as ProviderKind[];
+const modelCapabilities: AICapability[] = ["text", "image", "video", "speech", "music", "transcription", "visionAnalysis"];
+
+type ModelDraft = {
+  id?: string;
+  providerId: string;
+  modelId: string;
+  capability: AICapability;
+  defaultParamsJson: string;
+  maxDurationSeconds: string;
+  maxResolution: string;
+  priceMetadataJson: string;
+  enabled: boolean;
+};
+
+const emptyModelDraft: ModelDraft = {
+  providerId: "",
+  modelId: "",
+  capability: "text",
+  defaultParamsJson: "{}",
+  maxDurationSeconds: "",
+  maxResolution: "",
+  priceMetadataJson: "{}",
+  enabled: true
+};
+
+function modelToDraft(model: AIModelConfig): ModelDraft {
+  return {
+    id: model.id,
+    providerId: model.providerId,
+    modelId: model.modelId,
+    capability: model.capability,
+    defaultParamsJson: model.defaultParamsJson || "{}",
+    maxDurationSeconds: model.maxDurationSeconds == null ? "" : String(model.maxDurationSeconds),
+    maxResolution: model.maxResolution ?? "",
+    priceMetadataJson: model.priceMetadataJson || "{}",
+    enabled: isEnabled(model.enabled)
+  };
+}
+
+function parseJsonRecord(source: string, label: string): Record<string, unknown> {
+  const value = JSON.parse(source);
+  if (!value || typeof value !== "object" || Array.isArray(value)) throw new Error(`${label} 必须是 JSON 对象。`);
+  return value as Record<string, unknown>;
+}
+
+function providerToInput(provider: AIProviderConfig): SaveProviderInput {
+  return {
+    id: provider.id,
+    name: provider.name,
+    kind: provider.kind,
+    baseUrl: provider.baseUrl,
+    officialUrl: provider.officialUrl,
+    consoleUrl: provider.consoleUrl,
+    pricingUrl: provider.pricingUrl,
+    billingNotes: provider.billingNotes,
+    apiKey: "",
+    capabilities: safeCapabilityList(provider.capabilitiesJson),
+    enabled: isEnabled(provider.enabled)
+  };
+}
+
+function safeCapabilityList(source: string): AICapability[] {
+  try {
+    const value = JSON.parse(source);
+    if (!Array.isArray(value)) return ["text", "image", "video"];
+    return value.filter((item): item is AICapability => modelCapabilities.includes(item as AICapability));
+  } catch {
+    return ["text", "image", "video"];
+  }
+}
 
 function api() {
   if (!window.vidcraft) throw new Error("Electron IPC 未就绪。");
@@ -1573,8 +1654,24 @@ function SettingsView({ providers, models, onChanged }: { providers: AIProviderC
     capabilities: ["text", "image", "video"],
     enabled: true
   });
+  const [modelDraft, setModelDraft] = useState<ModelDraft>(emptyModelDraft);
   const [busy, setBusy] = useState<string | null>(null);
   const selectedMetadata = getProviderKindMetadata(provider.kind);
+  const resetProviderDraft = (kind: ProviderKind = provider.kind) => {
+    const metadata = getProviderKindMetadata(kind);
+    setProvider({
+      name: "",
+      kind,
+      baseUrl: metadata.defaultBaseUrl,
+      officialUrl: metadata.officialUrl,
+      consoleUrl: metadata.consoleUrl,
+      pricingUrl: metadata.pricingUrl,
+      billingNotes: metadata.billingNotes,
+      apiKey: "",
+      capabilities: ["text", "image", "video"],
+      enabled: true
+    });
+  };
   const changeProviderKind = (kind: ProviderKind) => {
     const metadata = getProviderKindMetadata(kind);
     setProvider({
@@ -1592,10 +1689,18 @@ function SettingsView({ providers, models, onChanged }: { providers: AIProviderC
     setBusy("provider");
     try {
       await api().saveProvider(provider);
+      resetProviderDraft(provider.kind);
       await onChanged();
     } finally {
       setBusy(null);
     }
+  };
+  const editProvider = (item: AIProviderConfig) => setProvider(providerToInput(item));
+  const toggleProviderCapability = (capability: AICapability) => {
+    const capabilities = provider.capabilities.includes(capability)
+      ? provider.capabilities.filter((item) => item !== capability)
+      : [...provider.capabilities, capability];
+    setProvider({ ...provider, capabilities });
   };
   const test = async (providerId: string) => {
     setBusy(providerId);
@@ -1610,6 +1715,46 @@ function SettingsView({ providers, models, onChanged }: { providers: AIProviderC
     setBusy(`sync-${providerId}`);
     try {
       await api().syncProviderModels(providerId);
+      await onChanged();
+    } finally {
+      setBusy(null);
+    }
+  };
+  const editModel = (model: AIModelConfig) => setModelDraft(modelToDraft(model));
+  const resetModelDraft = () => setModelDraft({ ...emptyModelDraft, providerId: providers[0]?.id ?? "" });
+  const saveModel = async () => {
+    setBusy("model");
+    try {
+      const defaultParams = parseJsonRecord(modelDraft.defaultParamsJson || "{}", "默认参数 JSON");
+      const priceMetadata = parseJsonRecord(modelDraft.priceMetadataJson || "{}", "价格元数据 JSON");
+      const duration = modelDraft.maxDurationSeconds ? Number(modelDraft.maxDurationSeconds) : null;
+      if (duration !== null && (!Number.isFinite(duration) || duration <= 0)) throw new Error("最大时长必须是大于 0 的数字。");
+      const input: SaveModelInput = {
+        id: modelDraft.id,
+        providerId: modelDraft.providerId,
+        modelId: modelDraft.modelId.trim(),
+        capability: modelDraft.capability,
+        defaultParams,
+        maxDurationSeconds: duration,
+        maxResolution: modelDraft.maxResolution.trim() || null,
+        priceMetadata,
+        enabled: modelDraft.enabled
+      };
+      await api().saveModel(input);
+      resetModelDraft();
+      await onChanged();
+    } catch (error) {
+      window.alert(error instanceof Error ? error.message : String(error));
+    } finally {
+      setBusy(null);
+    }
+  };
+  const deleteModel = async (model: AIModelConfig) => {
+    if (!window.confirm(`删除模型配置 ${model.modelId}？历史生成记录不会被清空。`)) return;
+    setBusy(`delete-model-${model.id}`);
+    try {
+      await api().deleteModel(model.id);
+      if (modelDraft.id === model.id) resetModelDraft();
       await onChanged();
     } finally {
       setBusy(null);
@@ -1635,8 +1780,17 @@ function SettingsView({ providers, models, onChanged }: { providers: AIProviderC
         <label>控制台直达<input value={provider.consoleUrl ?? ""} onChange={(event) => setProvider({ ...provider, consoleUrl: event.target.value || null })} placeholder="https://..." /></label>
         <label>价格/计费直达<input value={provider.pricingUrl ?? ""} onChange={(event) => setProvider({ ...provider, pricingUrl: event.target.value || null })} placeholder="https://..." /></label>
         <label>费用说明<textarea value={provider.billingNotes ?? ""} onChange={(event) => setProvider({ ...provider, billingNotes: event.target.value || null })} placeholder="例如：按官方模型调用量计费；额度、充值和账单以厂商控制台为准。" /></label>
-        <label>API Key<input type="password" value={provider.apiKey ?? ""} onChange={(event) => setProvider({ ...provider, apiKey: event.target.value })} placeholder="粘贴厂商控制台生成的 API Key，本地加密保存。" /></label>
-        <button className="primary" disabled={busy === "provider" || !provider.name || !provider.baseUrl} onClick={saveProvider}>保存厂商</button>
+        <label>API Key<input type="password" value={provider.apiKey ?? ""} onChange={(event) => setProvider({ ...provider, apiKey: event.target.value })} placeholder={provider.id ? "留空则保留原 API Key；填写后覆盖。" : "粘贴厂商控制台生成的 API Key，本地加密保存。"} /></label>
+        <div className="capabilityPicker">
+          {modelCapabilities.map((capability) => (
+            <label className="checkboxLabel" key={capability}><input type="checkbox" checked={provider.capabilities.includes(capability)} onChange={() => toggleProviderCapability(capability)} /> {capability}</label>
+          ))}
+        </div>
+        <label className="checkboxLabel"><input type="checkbox" checked={provider.enabled} onChange={(event) => setProvider({ ...provider, enabled: event.target.checked })} /> 启用厂商</label>
+        <div className="actions">
+          <button className="primary" disabled={busy === "provider" || !provider.name || !provider.baseUrl || provider.capabilities.length === 0} onClick={saveProvider}>{provider.id ? "保存厂商修改" : "保存厂商"}</button>
+          {provider.id && <button onClick={() => resetProviderDraft(provider.kind)}>取消编辑</button>}
+        </div>
       </section>
       <section className="panel">
         <h2>模型同步</h2>
@@ -1659,17 +1813,45 @@ function SettingsView({ providers, models, onChanged }: { providers: AIProviderC
         <h2>已配置厂商</h2>
         {providers.length === 0 ? <EmptyState title="空状态" body="当前还没有配置AI厂商" /> : (
           <div className="providerGrid">
-            {providers.map((item) => <ProviderCard item={item} busy={busy === item.id} onTest={() => test(item.id)} key={item.id} />)}
+            {providers.map((item) => <ProviderCard item={item} busy={busy === item.id} onEdit={() => editProvider(item)} onTest={() => test(item.id)} key={item.id} />)}
           </div>
         )}
         <h2>已配置模型</h2>
-        {models.length === 0 ? <p className="muted">尚未配置模型。</p> : <div className="table">{models.map((item) => <div className="tableRow" key={item.id}><strong>{item.modelId}</strong><span>{item.capability}</span><span>{item.enabled ? "启用" : "停用"}</span></div>)}</div>}
+        <div className="modelEditor">
+          <label>厂商<select value={modelDraft.providerId} onChange={(event) => setModelDraft({ ...modelDraft, providerId: event.target.value })}>
+            <option value="">选择厂商</option>
+            {providers.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}
+          </select></label>
+          <label>模型 ID<input value={modelDraft.modelId} onChange={(event) => setModelDraft({ ...modelDraft, modelId: event.target.value })} placeholder="例如：gen4.5 / qwen-plus" /></label>
+          <label>能力<select value={modelDraft.capability} onChange={(event) => setModelDraft({ ...modelDraft, capability: event.target.value as AICapability })}>{modelCapabilities.map((item) => <option key={item} value={item}>{item}</option>)}</select></label>
+          <label>最大时长<input type="number" value={modelDraft.maxDurationSeconds} onChange={(event) => setModelDraft({ ...modelDraft, maxDurationSeconds: event.target.value })} placeholder="例如：10" /></label>
+          <label>最大分辨率<input value={modelDraft.maxResolution} onChange={(event) => setModelDraft({ ...modelDraft, maxResolution: event.target.value })} placeholder="例如：1920x1080" /></label>
+          <label className="checkboxLabel"><input type="checkbox" checked={modelDraft.enabled} onChange={(event) => setModelDraft({ ...modelDraft, enabled: event.target.checked })} /> 启用模型</label>
+          <label>默认参数 JSON<textarea value={modelDraft.defaultParamsJson} onChange={(event) => setModelDraft({ ...modelDraft, defaultParamsJson: event.target.value })} placeholder='{"quality":"speed"}' /></label>
+          <label>价格元数据 JSON<textarea value={modelDraft.priceMetadataJson} onChange={(event) => setModelDraft({ ...modelDraft, priceMetadataJson: event.target.value })} placeholder='{"source":"manual"}' /></label>
+          <div className="actions">
+            <button className="primary" disabled={busy === "model" || !modelDraft.providerId || !modelDraft.modelId.trim()} onClick={saveModel}><Save size={15} /> {modelDraft.id ? "保存模型修改" : "新增模型"}</button>
+            {modelDraft.id && <button onClick={resetModelDraft}>取消编辑</button>}
+          </div>
+        </div>
+        {models.length === 0 ? <p className="muted">尚未配置模型。</p> : <div className="table">{models.map((item) => (
+          <div className="tableRow" key={item.id}>
+            <strong>{item.modelId}</strong>
+            <span>{providers.find((providerItem) => providerItem.id === item.providerId)?.name ?? "未知厂商"}</span>
+            <span>{item.capability}</span>
+            <span>{isEnabled(item.enabled) ? "启用" : "停用"}</span>
+            <div className="actions">
+              <button onClick={() => editModel(item)}><Pencil size={14} /> 编辑</button>
+              <button className="danger" disabled={busy === `delete-model-${item.id}`} onClick={() => deleteModel(item)}><Trash2 size={14} /> 删除</button>
+            </div>
+          </div>
+        ))}</div>}
       </section>
     </div>
   );
 }
 
-function ProviderCard({ item, busy, onTest }: { item: AIProviderConfig; busy: boolean; onTest(): void }) {
+function ProviderCard({ item, busy, onEdit, onTest }: { item: AIProviderConfig; busy: boolean; onEdit(): void; onTest(): void }) {
   const metadata = getProviderKindMetadata(item.kind);
   return (
     <article className="providerCard">
@@ -1678,7 +1860,10 @@ function ProviderCard({ item, busy, onTest }: { item: AIProviderConfig; busy: bo
           <strong>{item.name}</strong>
           <span>{metadata.displayName} · {item.kind}</span>
         </div>
-        <button onClick={onTest}>{busy ? "测试中" : "连通性测试"}</button>
+        <div className="actions">
+          <button onClick={onEdit}><Pencil size={14} /> 编辑</button>
+          <button onClick={onTest}>{busy ? "测试中" : "连通性测试"}</button>
+        </div>
       </div>
       <dl>
         <dt>Base URL</dt><dd>{item.baseUrl}</dd>
@@ -2498,6 +2683,7 @@ function TimelineView({ workspace, onChanged }: { workspace: ProjectWorkspace | 
   const [commentLocator, setCommentLocator] = useState("");
   const [locatedCommentId, setLocatedCommentId] = useState("");
   const [selectedClipId, setSelectedClipId] = useState("");
+  const [timelineHistory, setTimelineHistory] = useState<{ undo: string[]; redo: string[] }>({ undo: [], redo: [] });
 
   useEffect(() => {
     setBusy(null);
@@ -2513,6 +2699,40 @@ function TimelineView({ workspace, onChanged }: { workspace: ProjectWorkspace | 
   const openComments = timelineComments.filter((comment) => comment.status === "open").length;
   const primaryTimeline = workspace.timelines[0] ?? null;
   const exportJobs = workspace.exportJobs ?? [];
+
+  useEffect(() => {
+    setTimelineHistory({ undo: [], redo: [] });
+  }, [primaryTimeline?.id]);
+
+  const rememberTimelineSnapshot = () => {
+    if (!primaryTimeline?.tracksJson) return;
+    setTimelineHistory((current) => {
+      if (current.undo[current.undo.length - 1] === primaryTimeline.tracksJson) return { ...current, redo: [] };
+      return { undo: [...current.undo, primaryTimeline.tracksJson].slice(-40), redo: [] };
+    });
+  };
+  const restoreTimelineSnapshot = async (mode: "undo" | "redo") => {
+    if (!primaryTimeline) return;
+    const source = mode === "undo" ? timelineHistory.undo : timelineHistory.redo;
+    const target = source[source.length - 1];
+    if (!target) return;
+    setTimelineHistory((current) => mode === "undo"
+      ? { undo: current.undo.slice(0, -1), redo: [...current.redo, primaryTimeline.tracksJson].slice(-40) }
+      : { undo: [...current.undo, primaryTimeline.tracksJson].slice(-40), redo: current.redo.slice(0, -1) });
+    setBusy(mode);
+    try {
+      await api().restoreTimelineTracks({
+        projectId: workspace.project.id,
+        timelineId: primaryTimeline.id,
+        tracksJson: target,
+        summary: mode === "undo" ? "撤销时间线编辑。" : "恢复时间线编辑。"
+      });
+      setSelectedClipId("");
+      await onChanged();
+    } finally {
+      setBusy(null);
+    }
+  };
   const importAssets = async () => {
     setBusy("import");
     try {
@@ -2544,27 +2764,9 @@ function TimelineView({ workspace, onChanged }: { workspace: ProjectWorkspace | 
       setBusy(null);
     }
   };
-  const pollJob = async (jobId: string) => {
-    setBusy(`poll:${jobId}`);
-    try {
-      await api().pollVideoJob(jobId);
-      await onChanged();
-    } finally {
-      setBusy(null);
-    }
-  };
-  const confirmCandidate = async (jobId: string) => {
-    if (!primaryTimeline) return;
-    setBusy(`confirm-video:${jobId}`);
-    try {
-      await api().confirmVideoCandidate({ projectId: workspace.project.id, jobId, timelineId: primaryTimeline.id });
-      await onChanged();
-    } finally {
-      setBusy(null);
-    }
-  };
   const addAssetToTimeline = async (asset: Asset) => {
     if (!primaryTimeline) return;
+    rememberTimelineSnapshot();
     setBusy(`add-asset:${asset.id}`);
     try {
       await api().addAssetToTimeline({
@@ -2577,8 +2779,20 @@ function TimelineView({ workspace, onChanged }: { workspace: ProjectWorkspace | 
       setBusy(null);
     }
   };
+  const deleteAsset = async (asset: Asset) => {
+    if (!window.confirm(`确定从素材库删除「${fileName(asset.filePath)}」吗？引用它的时间线片段也会移除，但不会删除磁盘原文件。`)) return;
+    rememberTimelineSnapshot();
+    setBusy(`delete-asset:${asset.id}`);
+    try {
+      await api().deleteAsset(workspace.project.id, asset.id);
+      await onChanged();
+    } finally {
+      setBusy(null);
+    }
+  };
   const updateClip = async (clipId: string, patch: TimelineClipPatch) => {
     if (!primaryTimeline) return;
+    rememberTimelineSnapshot();
     setBusy(`clip:${clipId}`);
     try {
       await api().updateTimelineClip({
@@ -2594,6 +2808,7 @@ function TimelineView({ workspace, onChanged }: { workspace: ProjectWorkspace | 
   };
   const removeClip = async (clipId: string) => {
     if (!primaryTimeline) return;
+    rememberTimelineSnapshot();
     setBusy(`clip:${clipId}`);
     try {
       await api().removeTimelineClip({
@@ -2602,6 +2817,61 @@ function TimelineView({ workspace, onChanged }: { workspace: ProjectWorkspace | 
         clipId
       });
       if (selectedClipId === clipId) setSelectedClipId("");
+      await onChanged();
+    } finally {
+      setBusy(null);
+    }
+  };
+  const splitClip = async (clip: ParsedTimelineClip, trackType: string | undefined, splitAtSeconds: number) => {
+    if (!primaryTimeline || !clip.id || !clip.assetId) return;
+    const startSeconds = Number(clip.startSeconds ?? 0);
+    const durationSeconds = Number(clip.durationSeconds ?? 1);
+    const splitOffset = roundTime(splitAtSeconds - startSeconds);
+    if (splitOffset <= 0.1 || splitOffset >= durationSeconds - 0.1) {
+      window.alert("播放头需要位于片段内部，且距离片段首尾至少 0.1 秒。");
+      return;
+    }
+
+    const sourceIn = Number(clip.inSeconds ?? 0);
+    const sourceOut = Number(clip.outSeconds ?? sourceIn + durationSeconds);
+    const leftDuration = roundTime(splitOffset);
+    const rightDuration = roundTime(durationSeconds - splitOffset);
+    const rightIn = roundTime(Math.min(sourceOut, sourceIn + leftDuration));
+
+    rememberTimelineSnapshot();
+    setBusy(`clip:${clip.id}`);
+    try {
+      await api().updateTimelineClip({
+        projectId: workspace.project.id,
+        timelineId: primaryTimeline.id,
+        clipId: clip.id,
+        durationSeconds: leftDuration,
+        outSeconds: rightIn
+      });
+      const updatedTimeline = await api().addAssetToTimeline({
+        projectId: workspace.project.id,
+        timelineId: primaryTimeline.id,
+        assetId: clip.assetId,
+        trackType: isTimelineTrackType(trackType) ? trackType : undefined,
+        title: `${clip.title?.trim() || "片段"} 后段`,
+        startSeconds: roundTime(startSeconds + leftDuration),
+        durationSeconds: rightDuration
+      });
+      const createdClip = parseTimelineTracks(updatedTimeline.tracksJson)
+        .flatMap((track) => track.clips ?? [])
+        .find((item) => item.assetId === clip.assetId && roundTime(Number(item.startSeconds ?? 0)) === roundTime(startSeconds + leftDuration) && roundTime(Number(item.durationSeconds ?? 0)) === rightDuration);
+      if (createdClip?.id) {
+        await api().updateTimelineClip({
+          projectId: workspace.project.id,
+          timelineId: primaryTimeline.id,
+          clipId: createdClip.id,
+          inSeconds: rightIn,
+          outSeconds: sourceOut,
+          volume: clip.volume ?? null,
+          transition: clip.transition ?? ""
+        });
+        setSelectedClipId(createdClip.id);
+      }
       await onChanged();
     } finally {
       setBusy(null);
@@ -2670,64 +2940,47 @@ function TimelineView({ workspace, onChanged }: { workspace: ProjectWorkspace | 
         </div>
       </section>
 
-      <section className="timelineGrid">
-        <div className="panel">
-          <h2><Film size={20} /> 视频任务轨道</h2>
-          {workspace.videoJobs.length === 0 ? (
-            <EmptyState title="没有视频任务" body="视频任务会从分镜页创建并写入本地数据库。" />
-          ) : (
-            <div className="timeline">
-              {workspace.videoJobs.map((job) => (
-                <TimelineClip key={job.id} job={job} scene={workspace.scenes.find((scene) => scene.id === job.sceneId) ?? null} busy={busy} onPoll={() => pollJob(job.id)} onConfirm={() => confirmCandidate(job.id)} />
-              ))}
-            </div>
-          )}
+      <section className="timelineWorkspace">
+        <div className="timelineMain">
+          <div className="panel">
+            <h2>时间线配置</h2>
+            {workspace.timelines.length === 0 ? (
+              <EmptyState title="没有时间线" body="当前项目还没有保存剪辑轨道或渲染配置。" />
+            ) : (
+              <div className="timelineList">
+                {workspace.timelines.map((timeline) => (
+                  <TimelineEditor
+                    key={timeline.id}
+                    timeline={timeline}
+                    assets={workspace.assets}
+                    busy={busy}
+                    selectedClipId={selectedClipId}
+                    onSelectClip={setSelectedClipId}
+                    onUpdateClip={updateClip}
+                    onRemoveClip={removeClip}
+                    onSplitClip={splitClip}
+                    canUndo={timelineHistory.undo.length > 0}
+                    canRedo={timelineHistory.redo.length > 0}
+                    onUndo={() => restoreTimelineSnapshot("undo")}
+                    onRedo={() => restoreTimelineSnapshot("redo")}
+                  />
+                ))}
+              </div>
+            )}
+          </div>
         </div>
 
-        <div className="panel">
-          <h2><Archive size={20} /> 素材库</h2>
-          {workspace.assets.length === 0 ? (
-            <EmptyState title="没有素材" body="导入素材或生成视频成功后，才能进入剪辑和导出。" />
-          ) : (
-            <div className="assetList">
-              {workspace.assets.map((asset) => <AssetItem asset={asset} key={asset.id} busy={busy} onAdd={() => addAssetToTimeline(asset)} />)}
-            </div>
-          )}
-        </div>
-      </section>
-
-      <section className="timelineGrid">
-        <div className="panel">
-          <h2>时间线配置</h2>
-          {workspace.timelines.length === 0 ? (
-            <EmptyState title="没有时间线" body="当前项目还没有保存剪辑轨道或渲染配置。" />
-          ) : (
-            <div className="timelineList">
-              {workspace.timelines.map((timeline) => (
-                <TimelineEditor
-                  key={timeline.id}
-                  timeline={timeline}
-                  assets={workspace.assets}
-                  busy={busy}
-                  selectedClipId={selectedClipId}
-                  onSelectClip={setSelectedClipId}
-                  onUpdateClip={updateClip}
-                  onRemoveClip={removeClip}
-                />
-              ))}
-            </div>
-          )}
-        </div>
-
-        <div className="panel">
-          <h2><Download size={20} /> 导出任务</h2>
-          {exportJobs.length === 0 ? (
-            <EmptyState title="没有导出任务" body="创建导出任务后会显示 FFmpeg 检测结果和失败日志。" />
-          ) : (
-            <div className="exportList">
-              {exportJobs.map((job) => <ExportJobItem key={job.id} job={job} />)}
-            </div>
-          )}
+        <div className="timelineSide">
+          <div className="panel">
+            <h2><Archive size={20} /> 素材库</h2>
+            {workspace.assets.length === 0 ? (
+              <EmptyState title="没有素材" body="导入素材或生成视频成功后，才能进入剪辑和导出。" />
+            ) : (
+              <div className="assetList compactAssetList">
+                {workspace.assets.map((asset) => <AssetItem asset={asset} key={asset.id} busy={busy} onAdd={() => addAssetToTimeline(asset)} onDelete={() => deleteAsset(asset)} />)}
+              </div>
+            )}
+          </div>
         </div>
       </section>
       <section className="panel">
@@ -2768,7 +3021,7 @@ function TimelineClip({ job, scene, busy, onPoll, onConfirm }: { job: VideoGener
   );
 }
 
-function AssetItem({ asset, busy, onAdd }: { asset: Asset; busy?: string | null; onAdd?: () => void }) {
+function AssetItem({ asset, busy, onAdd, onDelete }: { asset: Asset; busy?: string | null; onAdd?: () => void; onDelete?: () => void }) {
   return (
     <article className="assetItem">
       <div>
@@ -2779,6 +3032,7 @@ function AssetItem({ asset, busy, onAdd }: { asset: Asset; busy?: string | null;
       <div className="actions">
         <span>{asset.license ?? "未记录许可"}</span>
         {onAdd && <button disabled={busy === `add-asset:${asset.id}`} onClick={onAdd}><Film size={14} /> 加入时间线</button>}
+        {onDelete && <button className="danger" disabled={busy === `delete-asset:${asset.id}`} onClick={onDelete}><Trash2 size={14} /> 删除</button>}
       </div>
     </article>
   );
@@ -2805,6 +3059,57 @@ type ParsedTimelineTrack = {
 
 type TimelineClipPatch = Partial<Omit<Parameters<VidCraftApi["updateTimelineClip"]>[0], "projectId" | "timelineId" | "clipId">>;
 
+const timelineZeroMs = Date.UTC(2026, 0, 1, 0, 0, 0);
+const timelineSecondMs = 1000;
+const timelineTrackTypes: TimelineTrackType[] = ["video", "audio", "subtitle", "voiceover", "overlay"];
+
+type TimelineEditorGroup = TimelineGroupBase & {
+  trackType?: string;
+};
+
+type TimelineEditorItem = TimelineItemBase<number> & {
+  clipId: string;
+  trackType?: string;
+  clip: ParsedTimelineClip;
+};
+
+type TimelineContextMenuState = {
+  clipId: string;
+  x: number;
+  y: number;
+};
+
+const timelineTransitionOptions = timelineTransitions.map((item) => [item.value, item.label] as const);
+
+function isEditableShortcutTarget(target: EventTarget | null) {
+  if (!(target instanceof HTMLElement)) return false;
+  return Boolean(target.closest("input, textarea, select, [contenteditable='true']"));
+}
+
+function isTimelineTrackType(value: string | undefined): value is TimelineTrackType {
+  return timelineTrackTypes.includes(value as TimelineTrackType);
+}
+
+function roundTime(value: number) {
+  return Number(Math.max(0, value).toFixed(1));
+}
+
+function secondsToTimelineMs(value: number) {
+  return timelineZeroMs + roundTime(value) * timelineSecondMs;
+}
+
+function timelineMsToSeconds(value: number) {
+  return roundTime((value - timelineZeroMs) / timelineSecondMs);
+}
+
+function formatTimecode(value: number) {
+  const totalSeconds = Math.max(0, Math.floor(value));
+  const minutes = Math.floor(totalSeconds / 60).toString().padStart(2, "0");
+  const seconds = (totalSeconds % 60).toString().padStart(2, "0");
+  const tenths = Math.round((Math.max(0, value) - totalSeconds) * 10);
+  return `${minutes}:${seconds}.${tenths}`;
+}
+
 function parseTimelineTracks(tracksJson: string): ParsedTimelineTrack[] {
   try {
     const parsed = JSON.parse(tracksJson);
@@ -2821,7 +3126,12 @@ function TimelineEditor({
   selectedClipId,
   onSelectClip,
   onUpdateClip,
-  onRemoveClip
+  onRemoveClip,
+  onSplitClip,
+  canUndo,
+  canRedo,
+  onUndo,
+  onRedo
 }: {
   timeline: Timeline;
   assets: Asset[];
@@ -2830,64 +3140,258 @@ function TimelineEditor({
   onSelectClip(value: string): void;
   onUpdateClip(clipId: string, patch: TimelineClipPatch): void;
   onRemoveClip(clipId: string): void;
+  onSplitClip(clip: ParsedTimelineClip, trackType: string | undefined, splitAtSeconds: number): void;
+  canUndo: boolean;
+  canRedo: boolean;
+  onUndo(): void;
+  onRedo(): void;
 }) {
+  const [playheadSeconds, setPlayheadSeconds] = useState(0);
+  const [contextMenu, setContextMenu] = useState<TimelineContextMenuState | null>(null);
   const tracks = parseTimelineTracks(timeline.tracksJson);
   const renderConfig = summarizeJsonObject(timeline.renderConfigJson);
-  const selectedClip = tracks.flatMap((track) => track.clips ?? []).find((clip) => clip.id === selectedClipId) ?? null;
+  const selectedTrack = tracks.find((track) => (track.clips ?? []).some((clip) => clip.id === selectedClipId)) ?? null;
+  const selectedClip = selectedTrack?.clips?.find((clip) => clip.id === selectedClipId) ?? null;
   const selectedAsset = assets.find((asset) => asset.id === selectedClip?.assetId) ?? null;
+  const groups: TimelineEditorGroup[] = tracks.map((track, index) => ({
+    id: track.id ?? `${track.type ?? "track"}-${index}`,
+    title: track.name ?? track.type ?? "轨道",
+    rightTitle: `${track.clips?.length ?? 0} 个片段`,
+    trackType: track.type,
+    stackItems: true
+  }));
+  const items: TimelineEditorItem[] = tracks.flatMap((track, index) => {
+    const groupId = track.id ?? `${track.type ?? "track"}-${index}`;
+    return (track.clips ?? []).map((clip, clipIndex) => {
+      const startSeconds = Number(clip.startSeconds ?? 0);
+      const durationSeconds = Math.max(0.1, Number(clip.durationSeconds ?? 1));
+      const asset = assets.find((item) => item.id === clip.assetId);
+      const clipId = clip.id ?? `${groupId}-${clip.assetId ?? "asset"}-${clipIndex}`;
+      return {
+        id: clipId,
+        clipId,
+        group: groupId,
+        title: clip.title || (asset ? fileName(asset.filePath) : "未命名片段"),
+        start_time: secondsToTimelineMs(startSeconds),
+        end_time: secondsToTimelineMs(startSeconds + durationSeconds),
+        canMove: Boolean(clip.id),
+        canResize: clip.id ? "both" : false,
+        canChangeGroup: false,
+        className: `calendarTimelineItem ${track.type ?? ""}`,
+        itemProps: {
+          title: `${formatTimecode(startSeconds)} - ${formatTimecode(startSeconds + durationSeconds)}`,
+          onContextMenu: (event: React.MouseEvent) => {
+            event.preventDefault();
+            event.stopPropagation();
+            onSelectClip(clipId);
+            setPlayheadSeconds(roundTime(startSeconds + durationSeconds / 2));
+            setContextMenu({ clipId, x: event.clientX, y: event.clientY });
+          }
+        },
+        trackType: track.type,
+        clip
+      };
+    });
+  });
+  const timelineDuration = Math.max(10, ...items.map((item) => timelineMsToSeconds(item.end_time))) + 5;
+  const visibleStart = secondsToTimelineMs(0);
+  const visibleEnd = secondsToTimelineMs(Math.min(Math.max(timelineDuration, 15), 60));
+  const splitDisabled = !selectedClip || playheadSeconds <= Number(selectedClip.startSeconds ?? 0) + 0.1 || playheadSeconds >= Number(selectedClip.startSeconds ?? 0) + Number(selectedClip.durationSeconds ?? 0) - 0.1;
+  const selectedClipTitle = selectedClip?.title || (selectedAsset ? fileName(selectedAsset.filePath) : "");
+  const contextTrack = contextMenu ? tracks.find((track) => (track.clips ?? []).some((clip) => clip.id === contextMenu.clipId)) ?? null : null;
+  const contextClip = contextTrack?.clips?.find((clip) => clip.id === contextMenu?.clipId) ?? null;
+  const findItem = (itemId: Id) => items.find((item) => item.id === itemId);
+  const getSplitTimeForClip = (clip: ParsedTimelineClip) => {
+    const startSeconds = Number(clip.startSeconds ?? 0);
+    const durationSeconds = Number(clip.durationSeconds ?? 1);
+    const endSeconds = startSeconds + durationSeconds;
+    if (playheadSeconds > startSeconds + 0.1 && playheadSeconds < endSeconds - 0.1) return playheadSeconds;
+    return roundTime(startSeconds + durationSeconds / 2);
+  };
+  const closeContextMenu = () => setContextMenu(null);
+  const selectTimelineItem = (itemId: Id, time: number) => {
+    const item = findItem(itemId);
+    if (!item) return;
+    onSelectClip(item.clipId);
+    setPlayheadSeconds(timelineMsToSeconds(time));
+  };
+  const removeSelectedClip = () => {
+    if (!selectedClip?.id) return;
+    closeContextMenu();
+    onRemoveClip(selectedClip.id);
+  };
+  const splitSelectedClip = () => {
+    if (!selectedClip) return;
+    closeContextMenu();
+    onSplitClip(selectedClip, selectedTrack?.type, getSplitTimeForClip(selectedClip));
+  };
+  const handleItemMove = (itemId: Id, dragTime: number) => {
+    const item = findItem(itemId);
+    if (!item) return;
+    onUpdateClip(item.clipId, { startSeconds: timelineMsToSeconds(dragTime) });
+  };
+  const handleItemResize = (itemId: Id, time: number, edge: "left" | "right") => {
+    const item = findItem(itemId);
+    if (!item) return;
+    const currentStart = timelineMsToSeconds(item.start_time);
+    const currentEnd = timelineMsToSeconds(item.end_time);
+    const sourceIn = Number(item.clip.inSeconds ?? 0);
+    if (edge === "left") {
+      const nextStart = Math.min(timelineMsToSeconds(time), currentEnd - 0.1);
+      const trimDelta = nextStart - currentStart;
+      onUpdateClip(item.clipId, {
+        startSeconds: nextStart,
+        durationSeconds: roundTime(currentEnd - nextStart),
+        inSeconds: roundTime(Math.max(0, sourceIn + trimDelta))
+      });
+      return;
+    }
+    const nextEnd = Math.max(timelineMsToSeconds(time), currentStart + 0.1);
+    const nextDuration = roundTime(nextEnd - currentStart);
+    onUpdateClip(item.clipId, {
+      durationSeconds: nextDuration,
+      outSeconds: roundTime(sourceIn + nextDuration)
+    });
+  };
+  useEffect(() => {
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (isEditableShortcutTarget(event.target)) return;
+      const key = event.key.toLowerCase();
+      if ((event.metaKey || event.ctrlKey) && key === "z") {
+        event.preventDefault();
+        if (event.shiftKey) onRedo();
+        else onUndo();
+        return;
+      }
+      if ((event.metaKey || event.ctrlKey) && key === "y") {
+        event.preventDefault();
+        onRedo();
+        return;
+      }
+      if ((event.key === "Delete" || event.key === "Backspace") && selectedClip?.id) {
+        event.preventDefault();
+        removeSelectedClip();
+      }
+    };
+    const handlePointerDown = () => closeContextMenu();
+    window.addEventListener("keydown", handleKeyDown);
+    window.addEventListener("pointerdown", handlePointerDown);
+    return () => {
+      window.removeEventListener("keydown", handleKeyDown);
+      window.removeEventListener("pointerdown", handlePointerDown);
+    };
+  }, [selectedClip?.id, canUndo, canRedo, onUndo, onRedo]);
   return (
     <article className="timelineCard">
-      <h3>{timeline.name}</h3>
-      <p className="muted">渲染：{renderConfig} · 更新 {formatDateTime(timeline.updatedAt)}</p>
+      <div className="timelineEditorHeader">
+        <div>
+          <h3>{timeline.name}</h3>
+          <p className="muted">渲染：{renderConfig} · 更新 {formatDateTime(timeline.updatedAt)}</p>
+        </div>
+        <div className="timelineToolbar">
+          <strong>{formatTimecode(playheadSeconds)}</strong>
+          <span>{selectedClip ? `已选：${selectedClipTitle}` : "先点击片段再编辑"}</span>
+          <div className="timelineToolGroup">
+            <button className="timelineToolButton" title="撤销 Cmd/Ctrl+Z" disabled={!canUndo || busy === "undo"} onClick={onUndo}><Undo2 size={15} /></button>
+            <button className="timelineToolButton" title="恢复 Cmd/Ctrl+Shift+Z / Ctrl+Y" disabled={!canRedo || busy === "redo"} onClick={onRedo}><Redo2 size={15} /></button>
+          </div>
+          <div className="timelineToolGroup">
+            <button className="timelineToolButton" title="分割片段" disabled={splitDisabled} onClick={splitSelectedClip}><Scissors size={15} /><span>分割</span></button>
+            <button className="timelineToolButton danger" title="删除片段 Delete/Backspace" disabled={!selectedClip?.id || busy === `clip:${selectedClip?.id}`} onClick={removeSelectedClip}><Trash2 size={15} /><span>删除</span></button>
+          </div>
+        </div>
+      </div>
       {tracks.length === 0 ? (
-        <EmptyState title="时间线为空" body="从素材库或视频任务把素材加入时间线后，可以在这里裁切、排序和设置转场。" />
+        <EmptyState title="时间线为空" body="从素材库加入素材，或等待生成视频按脚本与集数顺序自动进入时间线后，可以在这里裁切、排序和设置转场。" />
       ) : (
         <div className="trackStack">
-          {tracks.map((track, index) => (
-            <div className="trackLane" key={track.id ?? `${track.type}-${index}`}>
-              <div className="trackLabel">
-                <strong>{track.name ?? track.type ?? "轨道"}</strong>
-                <span>{track.clips?.length ?? 0} 个片段</span>
-              </div>
-              <div className="clipLane">
-                {(track.clips ?? []).map((clip) => {
-                  const asset = assets.find((item) => item.id === clip.assetId);
-                  const clipId = clip.id ?? "";
-                  return (
-                    <div
-                      draggable
-                      className={`timelineBlock ${selectedClipId === clipId ? "selected" : ""} ${track.type ?? ""}`}
-                      key={clipId || `${clip.assetId}-${clip.startSeconds}`}
-                      style={{ marginLeft: `${Math.min(Number(clip.startSeconds ?? 0) * 10, 360)}px`, width: `${Math.max(Number(clip.durationSeconds ?? 1) * 18, 96)}px` }}
-                      onDragStart={(event) => {
-                        event.dataTransfer.setData("text/plain", JSON.stringify({ clipId, startSeconds: Number(clip.startSeconds ?? 0), clientX: event.clientX }));
-                      }}
-                      onDragEnd={(event) => {
-                        const raw = event.dataTransfer.getData("text/plain");
-                        if (!raw || !clipId) return;
-                        const drag = JSON.parse(raw) as { startSeconds: number; clientX: number };
-                        const nextStart = Math.max(0, Number((drag.startSeconds + (event.clientX - drag.clientX) / 10).toFixed(1)));
-                        if (nextStart !== Number(clip.startSeconds ?? 0)) onUpdateClip(clipId, { startSeconds: nextStart });
-                      }}
-                      onClick={() => clipId && onSelectClip(clipId)}
-                    >
-                      <strong>{clip.title || (asset ? fileName(asset.filePath) : "未命名片段")}</strong>
-                      <span>{Number(clip.startSeconds ?? 0)}s · {Number(clip.durationSeconds ?? 0)}s</span>
-                    </div>
-                  );
-                })}
-              </div>
-              {(track.clips ?? []).filter((clip) => clip.id && selectedClipId === clip.id).map((clip) => (
-                <ClipInspector
-                  key={clip.id}
-                  clip={clip}
-                  busy={busy}
-                  onUpdate={(patch) => clip.id && onUpdateClip(clip.id, patch)}
-                  onRemove={() => clip.id && onRemoveClip(clip.id)}
+          <div className="timelinePluginShell">
+            <CalendarTimeline<TimelineEditorItem, TimelineEditorGroup>
+              groups={groups}
+              items={items}
+              selected={selectedClipId ? [selectedClipId] : []}
+              defaultTimeStart={visibleStart}
+              defaultTimeEnd={visibleEnd}
+              sidebarWidth={132}
+              lineHeight={54}
+              itemHeightRatio={0.72}
+              dragSnap={100}
+              minZoom={5000}
+              maxZoom={Math.max(60000, timelineDuration * timelineSecondMs)}
+              canMove
+              canResize="both"
+              canChangeGroup={false}
+              stackItems
+              useResizeHandle
+              traditionalZoom
+              timeSteps={{ second: 1, minute: 1, hour: 1, day: 1, month: 1, year: 1 }}
+              onCanvasClick={(_groupId, time) => setPlayheadSeconds(timelineMsToSeconds(time))}
+              onItemSelect={(itemId, _event, time) => selectTimelineItem(itemId, time)}
+              onItemClick={(itemId, _event, time) => selectTimelineItem(itemId, time)}
+              onItemDoubleClick={(itemId, _event, time) => selectTimelineItem(itemId, time)}
+              onItemMove={handleItemMove}
+              onItemResize={handleItemResize}
+            >
+              <TimelineHeaders>
+                <SidebarHeader>
+                  {({ getRootProps }) => <div {...getRootProps({ style: {} })} className="timelineSidebarHeader">轨道</div>}
+                </SidebarHeader>
+                <DateHeader
+                  unit="second"
+                  height={34}
+                  intervalRenderer={({ getIntervalProps, intervalContext }) => {
+                    const seconds = timelineMsToSeconds(intervalContext.interval.startTime.valueOf());
+                    return (
+                      <div {...getIntervalProps()}>
+                        {Math.round(seconds) % 5 === 0 ? formatTimecode(seconds) : ""}
+                      </div>
+                    );
+                  }}
                 />
-              ))}
+              </TimelineHeaders>
+              <TimelineMarkers>
+                <CustomMarker date={secondsToTimelineMs(playheadSeconds)}>
+                  {({ styles }) => <div style={{ ...styles, width: 2, background: "#e3503e", zIndex: 90 }} />}
+                </CustomMarker>
+              </TimelineMarkers>
+            </CalendarTimeline>
+          </div>
+          {contextMenu && contextClip && (
+            <div
+              className="timelineContextMenu"
+              style={{ left: contextMenu.x, top: contextMenu.y }}
+              onPointerDown={(event) => event.stopPropagation()}
+            >
+              <button onClick={() => {
+                closeContextMenu();
+                onSplitClip(contextClip, contextTrack?.type, getSplitTimeForClip(contextClip));
+              }}><Scissors size={14} /> 分割片段</button>
+              <button className="danger" onClick={() => {
+                closeContextMenu();
+                if (contextClip.id) onRemoveClip(contextClip.id);
+              }}><Trash2 size={14} /> 删除片段</button>
             </div>
-          ))}
+          )}
+          {selectedClip && (
+            <ClipInspector
+              clip={selectedClip}
+              busy={busy}
+              onUpdate={(patch) => selectedClip.id && onUpdateClip(selectedClip.id, patch)}
+            />
+          )}
+          {!selectedClip && (
+            <div className="clipEditHint">
+              <strong>新增、删除、编辑入口</strong>
+              <span>从右侧素材库加入素材，或等待生成视频自动进入时间线；点击轨道片段后，可在这里修改标题、起点、时长、入点、出点、音量、转场，也可以在顶部直接删除。</span>
+            </div>
+          )}
+          <TimelineSequencePreview
+            tracks={tracks}
+            assets={assets}
+            playheadSeconds={playheadSeconds}
+            timelineDuration={timelineDuration}
+            setPlayheadSeconds={setPlayheadSeconds}
+          />
           {selectedClip && (
             <ClipPreview clip={selectedClip} asset={selectedAsset} />
           )}
@@ -2895,6 +3399,273 @@ function TimelineEditor({
       )}
     </article>
   );
+}
+
+type TimelinePreviewSegment = {
+  clip: ParsedTimelineClip;
+  asset: Asset;
+  startSeconds: number;
+  endSeconds: number;
+  sourceStartSeconds: number;
+  sourceEndSeconds: number;
+  title: string;
+};
+
+type TimelinePreviewTransition = {
+  from: TimelinePreviewSegment;
+  to: TimelinePreviewSegment;
+  name: ReturnType<typeof normalizeTimelineTransition>;
+  label: string;
+  durationSeconds: number;
+  progress: number;
+};
+
+function TimelineSequencePreview({
+  tracks,
+  assets,
+  playheadSeconds,
+  timelineDuration,
+  setPlayheadSeconds
+}: {
+  tracks: ParsedTimelineTrack[];
+  assets: Asset[];
+  playheadSeconds: number;
+  timelineDuration: number;
+  setPlayheadSeconds(value: number | ((current: number) => number)): void;
+}) {
+  const [playing, setPlaying] = useState(false);
+  const videoRef = useRef<HTMLVideoElement | null>(null);
+  const lastSegmentIdRef = useRef<string>("");
+  const segments = useMemo(() => buildTimelinePreviewSegments(tracks, assets), [tracks, assets]);
+  const activeTransition = getTimelinePreviewTransition(segments, playheadSeconds);
+  const activeSegment = activeTransition?.to ?? segments.find((segment) => playheadSeconds >= segment.startSeconds && playheadSeconds < segment.endSeconds) ?? null;
+  const activeOffset = activeSegment ? Math.max(0, playheadSeconds - activeSegment.startSeconds) : 0;
+
+  useEffect(() => {
+    if (!playing) return;
+    const timer = window.setInterval(() => {
+      setPlayheadSeconds((current) => {
+        const next = roundTime(current + 0.1);
+        if (next >= timelineDuration) {
+          window.clearInterval(timer);
+          setPlaying(false);
+          return roundTime(timelineDuration);
+        }
+        return next;
+      });
+    }, 100);
+    return () => window.clearInterval(timer);
+  }, [playing, setPlayheadSeconds, timelineDuration]);
+
+  useEffect(() => {
+    const video = videoRef.current;
+    if (!video || !activeSegment || activeSegment.asset.type !== "video") return;
+    const sourceTime = Math.min(activeSegment.sourceEndSeconds, activeSegment.sourceStartSeconds + activeOffset);
+    const segmentKey = activeSegment.clip.id ?? `${activeSegment.asset.id}-${activeSegment.startSeconds}`;
+    if (!playing || lastSegmentIdRef.current !== segmentKey || Math.abs(video.currentTime - sourceTime) > 0.75) {
+      video.currentTime = sourceTime;
+    }
+    lastSegmentIdRef.current = segmentKey;
+    if (playing) {
+      void video.play().catch(() => setPlaying(false));
+    } else {
+      video.pause();
+    }
+  }, [activeSegment, activeOffset, playing]);
+
+  useEffect(() => {
+    if (!activeSegment || activeSegment.asset.type === "video") return;
+    lastSegmentIdRef.current = activeSegment.clip.id ?? `${activeSegment.asset.id}-${activeSegment.startSeconds}`;
+  }, [activeSegment]);
+
+  const reset = () => {
+    setPlaying(false);
+    setPlayheadSeconds(0);
+  };
+
+  return (
+    <div className="sequencePreview">
+      <div className="sequencePreviewHeader">
+        <div>
+          <strong>时间线预览</strong>
+          <span>{activeTransition ? `${activeTransition.label} · ${activeTransition.from.title} → ${activeTransition.to.title}` : activeSegment ? `${activeSegment.title} · ${formatTimecode(activeSegment.startSeconds)} - ${formatTimecode(activeSegment.endSeconds)}` : "播放头当前没有可预览画面"}</span>
+        </div>
+        <div className="actions">
+          <button disabled={segments.length === 0} onClick={() => setPlaying((value) => !value)}>{playing ? <Pause size={14} /> : <Play size={14} />} {playing ? "暂停" : "播放"}</button>
+          <button disabled={segments.length === 0} onClick={reset}><RotateCcw size={14} /> 开头</button>
+        </div>
+      </div>
+      <input
+        type="range"
+        min="0"
+        max={Math.max(0.1, timelineDuration)}
+        step="0.1"
+        value={Math.min(playheadSeconds, timelineDuration)}
+        disabled={segments.length === 0}
+        onChange={(event) => {
+          setPlaying(false);
+          setPlayheadSeconds(Number(event.currentTarget.value));
+        }}
+      />
+      <div className="sequencePreviewStage">
+        {!activeSegment && <p className="muted">移动播放头到主视频轨片段上，或点击播放从头预览。</p>}
+        {activeTransition && (
+          <>
+            <TimelinePreviewMedia
+              segment={activeTransition.from}
+              playheadSeconds={playheadSeconds}
+              playing={playing}
+              layer="from"
+              transition={activeTransition}
+            />
+            <TimelinePreviewMedia
+              segment={activeTransition.to}
+              playheadSeconds={playheadSeconds}
+              playing={playing}
+              layer="to"
+              transition={activeTransition}
+            />
+          </>
+        )}
+        {!activeTransition && activeSegment?.asset.type === "video" && <video ref={videoRef} src={assetPreviewUrl(activeSegment.asset.id)} controls />}
+        {!activeTransition && activeSegment?.asset.type === "image" && <img src={assetPreviewUrl(activeSegment.asset.id)} alt={activeSegment.title} />}
+        {activeSegment && !["video", "image"].includes(activeSegment.asset.type) && <p className="muted">当前片段类型是 {activeSegment.asset.type}，可在导出时参与合成。</p>}
+      </div>
+    </div>
+  );
+}
+
+function TimelinePreviewMedia({
+  segment,
+  playheadSeconds,
+  playing,
+  layer,
+  transition
+}: {
+  segment: TimelinePreviewSegment;
+  playheadSeconds: number;
+  playing: boolean;
+  layer: "from" | "to";
+  transition: TimelinePreviewTransition;
+}) {
+  const mediaRef = useRef<HTMLVideoElement | null>(null);
+  const transitionSourceOffset = layer === "to" ? transition.progress * transition.durationSeconds : playheadSeconds - segment.startSeconds;
+  const sourceTime = Math.min(segment.sourceEndSeconds, Math.max(segment.sourceStartSeconds, segment.sourceStartSeconds + transitionSourceOffset));
+  const style = previewTransitionStyle(transition.name, transition.progress, layer);
+
+  useEffect(() => {
+    const video = mediaRef.current;
+    if (!video || segment.asset.type !== "video") return;
+    if (Math.abs(video.currentTime - sourceTime) > 0.75) video.currentTime = sourceTime;
+    if (playing) void video.play().catch(() => undefined);
+    else video.pause();
+  }, [playing, segment.asset.type, sourceTime]);
+
+  if (segment.asset.type === "video") {
+    return <video ref={mediaRef} className="sequencePreviewLayer" src={assetPreviewUrl(segment.asset.id)} muted playsInline style={style} />;
+  }
+  return <img className="sequencePreviewLayer" src={assetPreviewUrl(segment.asset.id)} alt={segment.title} style={style} />;
+}
+
+function getTimelinePreviewTransition(segments: TimelinePreviewSegment[], playheadSeconds: number): TimelinePreviewTransition | null {
+  for (let index = 1; index < segments.length; index += 1) {
+    const to = segments[index];
+    const from = segments[index - 1];
+    const name = timelineBoundaryTransition(from, to, index);
+    if (!name) continue;
+    const durationSeconds = Math.min(
+      timelineTransitionDurationSeconds,
+      Math.max(0.1, (from.endSeconds - from.startSeconds) / 2),
+      Math.max(0.1, (to.endSeconds - to.startSeconds) / 2)
+    );
+    const transitionStart = to.startSeconds - durationSeconds;
+    if (playheadSeconds < transitionStart || playheadSeconds >= to.startSeconds) continue;
+    return {
+      from,
+      to,
+      name,
+      label: timelineTransitionLabel(name),
+      durationSeconds,
+      progress: Math.min(1, Math.max(0, (playheadSeconds - transitionStart) / durationSeconds))
+    };
+  }
+  return null;
+}
+
+function timelineBoundaryTransition(from: TimelinePreviewSegment, to: TimelinePreviewSegment, boundaryIndex: number) {
+  return normalizeTimelineTransition(to.clip.transition) || (boundaryIndex === 1 ? normalizeTimelineTransition(from.clip.transition) : "");
+}
+
+function previewTransitionStyle(name: ReturnType<typeof normalizeTimelineTransition>, progress: number, layer: "from" | "to"): React.CSSProperties {
+  const entering = layer === "to";
+  const p = entering ? progress : 1 - progress;
+  const hidden = entering ? 0 : 1;
+  const visible = entering ? 1 : 0;
+  const clipInset = (top: number, right: number, bottom: number, left: number) => `inset(${top}% ${right}% ${bottom}% ${left}%)`;
+  const style: React.CSSProperties = {
+    opacity: entering ? progress : 1 - progress,
+    transform: "none",
+    filter: "none",
+    clipPath: undefined
+  };
+
+  if (name === "fadeblack" || name === "fadewhite") {
+    style.opacity = entering ? Math.max(0, progress * 2 - 1) : Math.max(0, 1 - progress * 2);
+    return style;
+  }
+  if (name.startsWith("wipe")) {
+    const reveal = entering ? p * 100 : 100;
+    const hide = entering ? 100 - reveal : 0;
+    if (name === "wipeleft") style.clipPath = entering ? clipInset(0, hide, 0, 0) : clipInset(0, 0, 0, 0);
+    if (name === "wiperight") style.clipPath = entering ? clipInset(0, 0, 0, hide) : clipInset(0, 0, 0, 0);
+    if (name === "wipeup") style.clipPath = entering ? clipInset(0, 0, hide, 0) : clipInset(0, 0, 0, 0);
+    if (name === "wipedown") style.clipPath = entering ? clipInset(hide, 0, 0, 0) : clipInset(0, 0, 0, 0);
+    style.opacity = 1;
+    return style;
+  }
+  if (name.includes("left")) style.transform = `translateX(${(entering ? 1 - progress : -progress) * 100}%)`;
+  if (name.includes("right")) style.transform = `translateX(${(entering ? progress - 1 : progress) * 100}%)`;
+  if (name.includes("up")) style.transform = `translateY(${(entering ? 1 - progress : -progress) * 100}%)`;
+  if (name.includes("down")) style.transform = `translateY(${(entering ? progress - 1 : progress) * 100}%)`;
+  if (name === "circleopen" || name === "circleclose" || name === "radial") {
+    const radius = entering ? p * 75 : 100;
+    style.clipPath = `circle(${radius}% at 50% 50%)`;
+    style.opacity = 1;
+  }
+  if (name === "pixelize") style.filter = `blur(${Math.abs(progress - hidden) * 8}px)`;
+  if (name === "hblur") style.filter = `blur(${Math.abs(progress - visible) * 10}px)`;
+  if (name === "distance") {
+    style.transform = `scale(${entering ? 1.04 - progress * 0.04 : 1 + progress * 0.04})`;
+  }
+  return style;
+}
+
+function buildTimelinePreviewSegments(tracks: ParsedTimelineTrack[], assets: Asset[]): TimelinePreviewSegment[] {
+  const visualTrack = tracks.find((track) => track.type === "video")
+    ?? tracks.find((track) => (track.clips ?? []).some((clip) => {
+      const asset = assets.find((item) => item.id === clip.assetId);
+      return asset?.type === "video" || asset?.type === "image";
+    }));
+  return (visualTrack?.clips ?? [])
+    .map((clip) => {
+      const asset = assets.find((item) => item.id === clip.assetId);
+      if (!asset || (asset.type !== "video" && asset.type !== "image")) return null;
+      const startSeconds = Number(clip.startSeconds ?? 0);
+      const durationSeconds = Math.max(0.1, Number(clip.durationSeconds ?? 1));
+      const sourceStartSeconds = Number(clip.inSeconds ?? 0);
+      const sourceEndSeconds = Number(clip.outSeconds ?? sourceStartSeconds + durationSeconds);
+      return {
+        clip,
+        asset,
+        startSeconds,
+        endSeconds: roundTime(startSeconds + durationSeconds),
+        sourceStartSeconds,
+        sourceEndSeconds,
+        title: clip.title || fileName(asset.filePath)
+      };
+    })
+    .filter((segment): segment is TimelinePreviewSegment => Boolean(segment))
+    .sort((a, b) => a.startSeconds - b.startSeconds);
 }
 
 function ClipPreview({ clip, asset }: { clip: ParsedTimelineClip; asset: Asset | null }) {
@@ -2919,8 +3690,7 @@ function ClipPreview({ clip, asset }: { clip: ParsedTimelineClip; asset: Asset |
   );
 }
 
-function ClipInspector({ clip, busy, onUpdate, onRemove }: { clip: ParsedTimelineClip; busy: string | null; onUpdate(patch: TimelineClipPatch): void; onRemove(): void }) {
-  const clipId = clip.id ?? "";
+function ClipInspector({ clip, onUpdate }: { clip: ParsedTimelineClip; busy: string | null; onUpdate(patch: TimelineClipPatch): void }) {
   return (
     <div className="clipInspector">
       <label>标题<input defaultValue={clip.title ?? ""} onBlur={(event) => onUpdate({ title: event.currentTarget.value })} placeholder="片段显示名称" /></label>
@@ -2930,11 +3700,8 @@ function ClipInspector({ clip, busy, onUpdate, onRemove }: { clip: ParsedTimelin
       <label>出点<input type="number" step="0.1" defaultValue={clip.outSeconds ?? clip.durationSeconds ?? 1} onBlur={(event) => onUpdate({ outSeconds: Number(event.currentTarget.value) })} placeholder="3.0" /></label>
       <label>音量<input type="number" step="0.1" defaultValue={clip.volume ?? 1} onBlur={(event) => onUpdate({ volume: Number(event.currentTarget.value) })} placeholder="1.0" /></label>
       <label>转场<select defaultValue={clip.transition ?? ""} onChange={(event) => onUpdate({ transition: event.currentTarget.value })}>
-        <option value="">硬切</option>
-        <option value="fade">淡入淡出</option>
-        <option value="crossfade">交叉淡化</option>
+        {timelineTransitionOptions.map(([value, label]) => <option value={value} key={value}>{label}</option>)}
       </select></label>
-      <button disabled={busy === `clip:${clipId}`} onClick={onRemove}><RotateCcw size={14} /> 删除片段</button>
     </div>
   );
 }

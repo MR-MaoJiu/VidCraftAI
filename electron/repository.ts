@@ -28,6 +28,7 @@ import type {
   ProjectSyncConfig,
   ProjectWorkspace,
   RemoveTimelineClipInput,
+  RestoreTimelineTracksInput,
   ReviewComment,
   SaveModelInput,
   SaveContinuityLedgerInput,
@@ -70,6 +71,10 @@ function parseJsonStringArray(value: string | null | undefined): string[] {
   } catch {
     return [];
   }
+}
+
+function compactLine(value: string | null | undefined) {
+  return (value ?? "").replace(/\s+/g, " ").trim();
 }
 
 type TimelineTrack = {
@@ -1482,6 +1487,48 @@ export class Repository {
     return asset;
   }
 
+  deleteAsset(projectId: string, assetId: string): void {
+    this.getProject(projectId);
+    const asset = this.getAsset(assetId);
+    if (asset.projectId !== projectId) throw new Error("素材不属于当前项目。");
+    let removedTimelineClips = 0;
+    const timelines = this.db.prepare("SELECT * FROM timelines WHERE projectId = ?").all(projectId) as Timeline[];
+    const timestamp = now();
+    const tx = this.db.transaction(() => {
+      for (const timeline of timelines) {
+        const tracks = safeJsonArrayValue(timeline.tracksJson);
+        let changed = false;
+        for (const track of tracks) {
+          const before = track.clips.length;
+          track.clips = track.clips.filter((clip) => clip.assetId !== asset.id);
+          const removed = before - track.clips.length;
+          if (removed > 0) {
+            removedTimelineClips += removed;
+            changed = true;
+          }
+        }
+        if (changed) {
+          this.db.prepare("UPDATE timelines SET tracksJson = ?, updatedAt = ? WHERE id = ?").run(JSON.stringify(tracks), timestamp, timeline.id);
+        }
+      }
+      this.db.prepare("UPDATE storyboard_scenes SET assetId = NULL, updatedAt = ? WHERE projectId = ? AND assetId = ?").run(timestamp, projectId, asset.id);
+      this.db.prepare("UPDATE video_generation_jobs SET referenceAssetId = NULL, updatedAt = ? WHERE projectId = ? AND referenceAssetId = ?").run(timestamp, projectId, asset.id);
+      this.db.prepare("UPDATE video_generation_jobs SET outputAssetId = NULL, updatedAt = ? WHERE projectId = ? AND outputAssetId = ?").run(timestamp, projectId, asset.id);
+      this.db.prepare("UPDATE character_profiles SET referenceAssetId = NULL, updatedAt = ? WHERE projectId = ? AND referenceAssetId = ?").run(timestamp, projectId, asset.id);
+      this.db.prepare("UPDATE character_versions SET referenceAssetId = NULL WHERE projectId = ? AND referenceAssetId = ?").run(projectId, asset.id);
+      this.db.prepare("DELETE FROM assets WHERE id = ?").run(asset.id);
+      this.insertCollaborationEvent({
+        projectId,
+        targetType: "asset",
+        targetId: asset.id,
+        action: "assetDeleted",
+        summary: `删除素材 ${path.basename(asset.filePath)}。`,
+        metadata: { type: asset.type, source: asset.source, removedTimelineClips }
+      });
+    });
+    tx();
+  }
+
   saveProvider(input: SaveProviderInput): AIProviderConfig {
     const timestamp = now();
     const existing = input.id
@@ -1612,6 +1659,11 @@ export class Repository {
     const model = this.db.prepare("SELECT * FROM ai_models WHERE id = ?").get(id) as AIModelConfig | undefined;
     if (!model) throw new Error("AI 模型配置不存在。");
     return model;
+  }
+
+  deleteModel(id: string): void {
+    this.getModel(id);
+    this.db.prepare("DELETE FROM ai_models WHERE id = ?").run(id);
   }
 
   updateProviderHealth(id: string, status: "ok" | "failed", message: string) {
@@ -2062,7 +2114,7 @@ export class Repository {
       sceneId: input.sceneId,
       providerId: input.providerId,
       modelId: input.modelId,
-      prompt: input.prompt,
+      prompt: this.createContinuityVideoPrompt(scene, input.prompt),
       referenceAssetId: referenceAssetIds[0] ?? null,
       referenceAssetIdsJson: JSON.stringify(referenceAssetIds),
       characterVersionIdsJson: JSON.stringify(characterVersionIds),
@@ -2081,6 +2133,44 @@ export class Repository {
       VALUES (@id, @projectId, @sceneId, @providerId, @modelId, @prompt, @referenceAssetId, @referenceAssetIdsJson, @characterVersionIdsJson, @durationSeconds, @aspectRatio, @status, @remoteJobId, @outputAssetId, @errorLog, @createdAt, @updatedAt)
     `).run(job);
     return job;
+  }
+
+  private createContinuityVideoPrompt(scene: StoryboardScene, rawPrompt: string): string {
+    const workspace = this.getProjectWorkspace(scene.projectId);
+    const orderedScenes = workspace.scenes;
+    const sceneIndex = orderedScenes.findIndex((item) => item.id === scene.id);
+    const previousScene = sceneIndex > 0 ? orderedScenes[sceneIndex - 1] : null;
+    const nextScene = sceneIndex >= 0 && sceneIndex < orderedScenes.length - 1 ? orderedScenes[sceneIndex + 1] : null;
+    const characterIds = parseJsonStringArray(scene.characterIdsJson);
+    const characters = workspace.characters
+      .filter((character) => characterIds.includes(character.id))
+      .map((character) => [
+        character.name,
+        compactLine(character.appearance || character.identity),
+        compactLine(character.wardrobe),
+        compactLine(character.positivePrompt)
+      ].filter(Boolean).join("，"));
+    const bible = workspace.seriesBible;
+    const styleRules = [
+      compactLine(bible?.visualStyle),
+      compactLine(bible?.narrativeTone),
+      compactLine(bible?.constraints)
+    ].filter(Boolean).join("；");
+    const continuityLines = [
+      "连续性要求：这是同一条时间线里的单个镜头，必须与相邻镜头保持角色外貌、服装、地点、光线、道具、情绪和运动方向一致。",
+      previousScene ? `上一镜头结束状态：${compactLine(previousScene.title)}，${compactLine(previousScene.description)}，景别 ${compactLine(previousScene.shotType)}，运镜 ${compactLine(previousScene.cameraMove)}。` : "上一镜头结束状态：本镜头是当前序列开场，建立稳定的场景、人物和光线基准。",
+      `当前镜头目标：${compactLine(scene.title)}，${compactLine(scene.description)}，景别 ${compactLine(scene.shotType)}，运镜 ${compactLine(scene.cameraMove)}，时长约 ${scene.durationSeconds} 秒。`,
+      nextScene ? `下一镜头衔接方向：${compactLine(nextScene.title)}，${compactLine(nextScene.description)}，请让当前镜头结尾自然过渡到该动作或视线方向。` : "下一镜头衔接方向：本镜头是当前序列收束，结尾动作和情绪要稳定完整。",
+      characters.length > 0 ? `绑定角色：${characters.join("；")}。` : "",
+      styleRules ? `统一视觉规则：${styleRules}。` : "",
+      "禁止事项：不要突然改变角色身份、服装颜色、发型、地点布局、昼夜状态、镜头比例或整体美术风格；不要加入分镜未要求的新角色和新重大事件。"
+    ].filter(Boolean);
+    const scenePrompt = compactLine(rawPrompt || scene.videoPrompt || scene.description);
+    return [
+      scenePrompt,
+      "",
+      ...continuityLines
+    ].join("\n");
   }
 
   private validateSceneIdentityForVideo(scene: StoryboardScene) {
@@ -2124,33 +2214,86 @@ export class Repository {
     const job = this.getVideoJob(input.jobId);
     if (job.projectId !== input.projectId) throw new Error("视频任务不属于当前项目。");
     if (job.status !== "succeeded" || !job.outputAssetId) throw new Error("只能确认已经生成输出素材的视频候选。");
+    return this.placeVideoJobOnTimeline(job, timeline);
+  }
+
+  placeVideoJobOnPrimaryTimeline(jobId: string): Timeline | null {
+    const job = this.getVideoJob(jobId);
+    if (job.status !== "succeeded" || !job.outputAssetId) return null;
+    const timeline = this.db.prepare("SELECT * FROM timelines WHERE projectId = ? ORDER BY createdAt ASC LIMIT 1").get(job.projectId) as Timeline | undefined;
+    if (!timeline) return null;
+    return this.placeVideoJobOnTimeline(job, timeline);
+  }
+
+  private placeVideoJobOnTimeline(job: VideoGenerationJob, timeline: Timeline): Timeline {
+    if (!job.outputAssetId) throw new Error("视频任务缺少输出素材，不能进入时间线。");
     const scene = this.getScene(job.sceneId);
     const tracks = safeJsonArrayValue(timeline.tracksJson);
     const videoTrack = getOrCreateTrack(tracks, "video", "主视频轨");
     const exists = videoTrack.clips.some((clip) => clip.id === job.id || clip.videoJobId === job.id);
     if (!exists) {
-      const startSeconds = videoTrack.clips.reduce((total, clip) => total + Number(clip.durationSeconds ?? 0), 0);
       videoTrack.clips.push({
         id: randomUUID(),
         videoJobId: job.id,
         sceneId: scene.id,
         assetId: job.outputAssetId,
         title: scene.title,
-        startSeconds,
+        startSeconds: 0,
         durationSeconds: job.durationSeconds
       });
     }
+    this.orderGeneratedVideoClips(videoTrack);
     const updated = { ...timeline, tracksJson: JSON.stringify(tracks), updatedAt: now() };
     this.db.prepare("UPDATE timelines SET tracksJson = @tracksJson, updatedAt = @updatedAt WHERE id = @id").run(updated);
     this.insertCollaborationEvent({
-      projectId: input.projectId,
+      projectId: job.projectId,
       targetType: "timeline",
       targetId: timeline.id,
-      action: "exportCreated",
+      action: "timelineUpdated",
       summary: `确认视频候选进入时间线：${scene.title}`,
       metadata: { jobId: job.id, assetId: job.outputAssetId, sceneId: scene.id }
     });
     return updated;
+  }
+
+  private orderGeneratedVideoClips(track: TimelineTrack) {
+    const generated = track.clips.filter((clip) => clip.videoJobId || clip.sceneId);
+    const others = track.clips.filter((clip) => !clip.videoJobId && !clip.sceneId)
+      .sort((a, b) => Number(a.startSeconds ?? 0) - Number(b.startSeconds ?? 0));
+    generated.sort((a, b) => this.generatedClipSortKey(a).localeCompare(this.generatedClipSortKey(b)));
+
+    let cursor = 0;
+    for (const clip of generated) {
+      clip.startSeconds = cursor;
+      cursor += Number(clip.durationSeconds ?? 0);
+    }
+    for (const clip of others) {
+      clip.startSeconds = Math.max(cursor, Number(clip.startSeconds ?? 0));
+      cursor = Number(clip.startSeconds ?? 0) + Number(clip.durationSeconds ?? 0);
+    }
+    track.clips = [...generated, ...others];
+  }
+
+  private generatedClipSortKey(clip: TimelineTrack["clips"][number]) {
+    const sceneId = typeof clip.sceneId === "string"
+      ? clip.sceneId
+      : typeof clip.videoJobId === "string"
+        ? ((this.db.prepare("SELECT sceneId FROM video_generation_jobs WHERE id = ?").get(clip.videoJobId) as { sceneId: string } | undefined)?.sceneId ?? "")
+        : "";
+    if (!sceneId) return "999999999999|9999-99-99T99:99:99.999Z|999999|9999-99-99T99:99:99.999Z";
+    const row = this.db.prepare(`
+      SELECT
+        storyboard_scenes.sceneNumber AS sceneNumber,
+        storyboard_scenes.createdAt AS sceneCreatedAt,
+        COALESCE(episodes.episodeNumber, 9223372036854775807) AS episodeNumber,
+        COALESCE(scripts.createdAt, '9999-99-99T99:99:99.999Z') AS scriptCreatedAt
+      FROM storyboard_scenes
+      LEFT JOIN episodes ON episodes.id = storyboard_scenes.episodeId
+      LEFT JOIN scripts ON scripts.id = storyboard_scenes.scriptId
+      WHERE storyboard_scenes.id = ?
+    `).get(sceneId) as { episodeNumber: number; scriptCreatedAt: string; sceneNumber: number; sceneCreatedAt: string } | undefined;
+    if (!row) return "999999999999|9999-99-99T99:99:99.999Z|999999|9999-99-99T99:99:99.999Z";
+    return `${String(row.episodeNumber).padStart(12, "0")}|${row.scriptCreatedAt}|${String(row.sceneNumber).padStart(6, "0")}|${row.sceneCreatedAt}`;
   }
 
   addAssetToTimeline(input: AddAssetToTimelineInput): Timeline {
@@ -2246,6 +2389,24 @@ export class Repository {
       action: "timelineUpdated",
       summary: `删除时间线片段：${removed.title ?? input.clipId}`,
       metadata: { clipId: input.clipId, assetId: removed.assetId }
+    });
+    return updated;
+  }
+
+  restoreTimelineTracks(input: RestoreTimelineTracksInput): Timeline {
+    this.getProject(input.projectId);
+    const timeline = this.getTimeline(input.timelineId);
+    if (timeline.projectId !== input.projectId) throw new Error("时间线不属于当前项目。");
+    const tracks = safeJsonArrayValue(input.tracksJson);
+    const updated = { ...timeline, tracksJson: JSON.stringify(tracks), updatedAt: now() };
+    this.db.prepare("UPDATE timelines SET tracksJson = @tracksJson, updatedAt = @updatedAt WHERE id = @id").run(updated);
+    this.insertCollaborationEvent({
+      projectId: input.projectId,
+      targetType: "timeline",
+      targetId: timeline.id,
+      action: "timelineUpdated",
+      summary: input.summary?.trim() || "恢复时间线轨道快照。",
+      metadata: { source: "history" }
     });
     return updated;
   }

@@ -83,6 +83,7 @@ export type CollaborationEventAction =
   | "storyboardSceneDeleted"
   | "timelineUpdated"
   | "assetImported"
+  | "assetDeleted"
   | "exportCreated"
   | "reviewCommentCreated"
   | "reviewCommentLocated"
@@ -462,6 +463,13 @@ export interface RemoveTimelineClipInput {
   projectId: string;
   timelineId: string;
   clipId: string;
+}
+
+export interface RestoreTimelineTracksInput {
+  projectId: string;
+  timelineId: string;
+  tracksJson: string;
+  summary?: string | null;
 }
 
 export interface PreviewScriptMergeInput {
@@ -921,6 +929,7 @@ export interface VidCraftApi {
   confirmContinuityLedgerVersion(ledgerId: string, versionId: string): Promise<ContinuityLedger>;
   saveProvider(input: SaveProviderInput): Promise<AIProviderConfig>;
   saveModel(input: SaveModelInput): Promise<AIModelConfig>;
+  deleteModel(modelId: string): Promise<void>;
   syncProviderModels(providerId: string): Promise<SyncProviderModelsResult>;
   testProvider(providerId: string): Promise<ProviderHealthResult>;
   importScreenplayOutline(input: ImportScreenplayOutlineInput): Promise<ImportScreenplayOutlineResult>;
@@ -941,12 +950,14 @@ export interface VidCraftApi {
   restoreStoryboardSceneVersion(sceneId: string, versionId: string): Promise<StoryboardScene>;
   onStoryboardStreamEvent(listener: (event: StoryboardStreamEvent) => void): () => void;
   importAssets(input: ImportAssetsInput): Promise<Asset[]>;
+  deleteAsset(projectId: string, assetId: string): Promise<void>;
   createVideoJob(input: CreateVideoJobInput): Promise<VideoGenerationJob>;
   pollVideoJob(jobId: string): Promise<VideoGenerationJob>;
   confirmVideoCandidate(input: ConfirmVideoCandidateInput): Promise<Timeline>;
   addAssetToTimeline(input: AddAssetToTimelineInput): Promise<Timeline>;
   updateTimelineClip(input: UpdateTimelineClipInput): Promise<Timeline>;
   removeTimelineClip(input: RemoveTimelineClipInput): Promise<Timeline>;
+  restoreTimelineTracks(input: RestoreTimelineTracksInput): Promise<Timeline>;
   createExportJob(input: CreateExportJobInput): Promise<ExportJob>;
   getExportJob(jobId: string): Promise<ExportJob>;
   createReviewComment(input: CreateReviewCommentInput): Promise<ReviewComment>;

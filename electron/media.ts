@@ -5,6 +5,7 @@ import path from "node:path";
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import type { Asset, CreateExportJobInput, ImportAssetsInput } from "../shared/types";
+import { timelineTransitionDurationSeconds, timelineTransitionFfmpegName } from "../shared/timelineTransitions";
 import type { Repository } from "./repository";
 
 const execFileAsync = promisify(execFile);
@@ -68,7 +69,7 @@ export class MediaService {
 
     const outputDir = path.dirname(job.outputPath);
     await mkdir(outputDir, { recursive: true });
-    const args = timelinePlan.audio.length > 0 || timelinePlan.subtitles.length > 0 || timelinePlan.video.some((clip) => clip.transition)
+    const args = timelinePlan.audio.length > 0 || timelinePlan.subtitles.length > 0 || timelinePlan.video.some((clip) => clip.type === "image" || clip.transition)
       ? buildFilterRenderArgs(timelinePlan, job.outputPath)
       : await buildConcatRenderArgs(timelinePlan.video, outputDir, job.outputPath);
 
@@ -147,6 +148,7 @@ function sanitizeCharacterFileName(name: string) {
 }
 
 type RenderClip = {
+  type: "video" | "image" | "audio" | "subtitle";
   filePath: string;
   startSeconds: number;
   durationSeconds: number;
@@ -181,8 +183,12 @@ function buildFilterRenderArgs(plan: TimelineRenderPlan, outputPath: string) {
   let inputIndex = 0;
 
   for (const clip of plan.video) {
-    args.push("-ss", String(clip.inSeconds), "-t", String(Math.max(0.1, clip.outSeconds - clip.inSeconds)), "-i", clip.filePath);
-    filters.push(`[${inputIndex}:v:0]setpts=PTS-STARTPTS[v${videoLabels.length}]`);
+    if (clip.type === "image") {
+      args.push("-loop", "1", "-t", String(clipPlaybackDuration(clip)), "-i", clip.filePath);
+    } else {
+      args.push("-ss", String(clip.inSeconds), "-t", String(clipPlaybackDuration(clip)), "-i", clip.filePath);
+    }
+    filters.push(`[${inputIndex}:v:0]setpts=PTS-STARTPTS,scale=1280:720:force_original_aspect_ratio=decrease,pad=1280:720:(ow-iw)/2:(oh-ih)/2,setsar=1,fps=30,settb=AVTB,format=yuv420p[v${videoLabels.length}]`);
     videoLabels.push(`[v${videoLabels.length}]`);
     inputIndex += 1;
   }
@@ -195,8 +201,14 @@ function buildFilterRenderArgs(plan: TimelineRenderPlan, outputPath: string) {
     inputIndex += 1;
   }
 
-  const concatLabel = plan.subtitles.length > 0 ? "[vbase]" : "[vout]";
-  filters.push(`${videoLabels.join("")}concat=n=${videoLabels.length}:v=1:a=0${concatLabel}`);
+  const videoOutputLabel = plan.subtitles.length > 0 ? "[vbase]" : "[vout]";
+  const hasVideoTransition = plan.video.length > 1 && plan.video.some((clip, index) => index < plan.video.length - 1 && Boolean(timelineTransitionFfmpegName(clip.transition)))
+    || plan.video.some((clip, index) => index > 0 && Boolean(timelineTransitionFfmpegName(clip.transition)));
+  if (hasVideoTransition) {
+    filters.push(buildVideoTransitionFilter(plan.video, videoLabels, videoOutputLabel));
+  } else {
+    filters.push(`${videoLabels.join("")}concat=n=${videoLabels.length}:v=1:a=0${videoOutputLabel}`);
+  }
   if (plan.subtitles.length > 0) {
     filters.push(`[vbase]subtitles='${escapeFilterPath(plan.subtitles[0].filePath)}'[vout]`);
   }
@@ -210,6 +222,40 @@ function buildFilterRenderArgs(plan: TimelineRenderPlan, outputPath: string) {
   if (audioLabels.length > 0) args.push("-c:a", "aac");
   args.push("-shortest", outputPath);
   return args;
+}
+
+function buildVideoTransitionFilter(videoClips: RenderClip[], videoLabels: string[], outputLabel: string) {
+  const parts: string[] = [];
+  let previousLabel = videoLabels[0];
+  let previousDuration = clipPlaybackDuration(videoClips[0]);
+  for (let index = 1; index < videoClips.length; index += 1) {
+    const transition = timelineBoundaryFfmpegTransition(videoClips[index - 1], videoClips[index], index);
+    const nextLabel = index === videoClips.length - 1 ? outputLabel : `[vx${index}]`;
+    if (!transition) {
+      parts.push(`${previousLabel}${videoLabels[index]}concat=n=2:v=1:a=0${nextLabel}`);
+      previousDuration += clipPlaybackDuration(videoClips[index]);
+      previousLabel = nextLabel;
+      continue;
+    }
+    const duration = Math.min(timelineTransitionDurationSeconds, previousDuration / 2, clipPlaybackDuration(videoClips[index]) / 2);
+    const offset = Math.max(0, previousDuration - duration);
+    parts.push(`${previousLabel}${videoLabels[index]}xfade=transition=${transition}:duration=${roundFilterNumber(duration)}:offset=${roundFilterNumber(offset)}${nextLabel}`);
+    previousLabel = nextLabel;
+    previousDuration = previousDuration + clipPlaybackDuration(videoClips[index]) - duration;
+  }
+  return parts.join(";");
+}
+
+function timelineBoundaryFfmpegTransition(from: RenderClip, to: RenderClip, boundaryIndex: number) {
+  return timelineTransitionFfmpegName(to.transition) ?? (boundaryIndex === 1 ? timelineTransitionFfmpegName(from.transition) : null);
+}
+
+function clipPlaybackDuration(clip: RenderClip) {
+  return Math.max(0.1, clip.outSeconds - clip.inSeconds);
+}
+
+function roundFilterNumber(value: number) {
+  return Number(value.toFixed(3));
 }
 
 function collectTimelineClips(tracksJson: string, getAsset: (assetId: string) => Asset): TimelineRenderPlan {
@@ -227,6 +273,7 @@ function collectTimelineClips(tracksJson: string, getAsset: (assetId: string) =>
         const inSeconds = normalizeSeconds(clip.inSeconds, 0);
         const outSeconds = normalizeSeconds(clip.outSeconds, inSeconds + durationSeconds);
         const renderClip: RenderClip = {
+          type: asset.type === "image" ? "image" : asset.type === "audio" ? "audio" : asset.type === "subtitle" ? "subtitle" : "video",
           filePath: asset.filePath,
           startSeconds: normalizeSeconds(clip.startSeconds, 0),
           durationSeconds,
@@ -235,7 +282,7 @@ function collectTimelineClips(tracksJson: string, getAsset: (assetId: string) =>
           volume: Math.min(2, normalizeSeconds(clip.volume, 1)),
           transition: String(clip.transition ?? "")
         };
-        if (track.type === "video" && asset.type === "video") plan.video.push(renderClip);
+        if (track.type === "video" && (asset.type === "video" || asset.type === "image")) plan.video.push(renderClip);
         if ((track.type === "audio" || track.type === "voiceover") && asset.type === "audio") plan.audio.push(renderClip);
         if (track.type === "subtitle" && asset.type === "subtitle") plan.subtitles.push(renderClip);
       }
